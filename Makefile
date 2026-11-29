@@ -5,7 +5,7 @@ COMPOSE := docker compose -f compose/compose.yaml
 PYTHON_SERVICES := gateway orders mock-bank
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java check-config reload
+.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java check-config reload changes
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -41,6 +41,9 @@ seed: ## Load the synthetic data: 200 products, 1,000,000 orders, 200,000 charge
 
 load: ## Send steady traffic (override with RATE=20 DURATION=10m)
 	$(COMPOSE) --profile load run --rm loadgen
+
+changes: ## Follow the change feed: deploys and container starts, exits, OOM kills
+	@mkdir -p changefeed/data && touch changefeed/data/changes.jsonl && tail -n 20 -f changefeed/data/changes.jsonl
 
 smoke: ## One request through every service, to prove the flow works
 	./scripts/smoke.sh

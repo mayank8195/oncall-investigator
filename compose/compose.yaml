@@ -59,6 +59,11 @@ services:
     build:
       context: ..
       dockerfile: services/mock-bank/Dockerfile
+    # Settings and version from the last deploy, if any (changefeed/deploy.py).
+    # Values under environment: below take priority over this file.
+    env_file:
+      - path: deploys/mock-bank.env
+        required: false
     environment:
       <<: *otel-env
       OTEL_SERVICE_NAME: mock-bank
@@ -85,6 +90,11 @@ services:
   payments:
     build:
       context: ../services/payments
+    # Settings and version from the last deploy, if any (changefeed/deploy.py).
+    # Values under environment: below take priority over this file.
+    env_file:
+      - path: deploys/payments.env
+        required: false
     environment:
       <<: *otel-env
       OTEL_SERVICE_NAME: payments
@@ -127,6 +137,11 @@ services:
     build:
       context: ..
       dockerfile: services/orders/Dockerfile
+    # Settings and version from the last deploy, if any (changefeed/deploy.py).
+    # Values under environment: below take priority over this file.
+    env_file:
+      - path: deploys/orders.env
+        required: false
     environment:
       <<: *otel-env
       OTEL_SERVICE_NAME: orders
@@ -151,6 +166,11 @@ services:
     build:
       context: ..
       dockerfile: services/gateway/Dockerfile
+    # Settings and version from the last deploy, if any (changefeed/deploy.py).
+    # Values under environment: below take priority over this file.
+    env_file:
+      - path: deploys/gateway.env
+        required: false
     environment:
       <<: *otel-env
       OTEL_SERVICE_NAME: gateway
@@ -271,6 +291,25 @@ services:
       - ../telemetry/alert-sink:/app:ro
     # The image runs as root by default; this needs no rights at all
     user: "65534:65534"
+    restart: unless-stopped
+
+  # The change feed's watcher: appends container starts, exits and
+  # out-of-memory kills to changefeed/data/changes.jsonl, next to the
+  # deploy records that changefeed/deploy.py writes there
+  changefeed:
+    image: python:3.12.15-slim-bookworm
+    command: ["python", "/app/watcher.py"]
+    environment:
+      CHANGES_FILE: /data/changes.jsonl
+      COMPOSE_PROJECT: oncall-investigator
+    volumes:
+      - ../changefeed:/app:ro
+      - ../changefeed/data:/data
+      # Docker's event stream. As for the Collector, socket access is access
+      # to the whole machine: this is our own code, and reads only
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    user: "65534:65534"
+    group_add: ["0"]
     restart: unless-stopped
 
   # Exporters: Prometheus collects from them every 15 s. If one stops

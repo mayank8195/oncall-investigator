@@ -41,7 +41,11 @@ groups:
       # A service that sent telemetry in the last hour but nothing in the last
       # 2 minutes. Services push their metrics, so a stopped service does not
       # show up as "down"; it just goes quiet. target_info is written on every
-      # push, every 15 s, even with no traffic.
+      # push, every 15 s.
+      # Assumes steady traffic, as the system always has during incidents:
+      # a Python service that restarts and then gets no request has nothing
+      # to count, so it pushes nothing and this fires. Payments always pushes
+      # (JVM metrics).
       - alert: ServiceSilent
         expr: |
           group by (job) (max_over_time(target_info{job!=""}[1h]))
