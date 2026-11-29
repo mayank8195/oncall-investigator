@@ -39,4 +39,6 @@ USER app
 
 WORKDIR /repo/services/gateway
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# opentelemetry-instrument hooks tracing and metrics into FastAPI and the other
+# libraries before the app is imported; its settings come from OTEL_* variables
+CMD ["opentelemetry-instrument", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

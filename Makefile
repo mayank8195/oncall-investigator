@@ -5,7 +5,7 @@ COMPOSE := docker compose -f compose/compose.yaml
 PYTHON_SERVICES := gateway orders mock-bank
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java check-config
+.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java check-config reload
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -15,6 +15,11 @@ install: ## Install every Python service's packages into .venv
 
 up: ## Build and start the whole system, and wait until it is healthy
 	$(COMPOSE) up --build --detach --wait
+
+# `up` recreates a container only when its compose.yaml entry changes, not when
+# a config file mounted into it is edited; those are re-read on a restart.
+reload: ## Restart the monitoring tools, so they read edited config files
+	$(COMPOSE) restart otel-collector prometheus loki tempo grafana
 
 down: ## Stop the system; stored data (database, telemetry) is kept
 	$(COMPOSE) down

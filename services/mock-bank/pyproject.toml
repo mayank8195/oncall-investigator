@@ -5,6 +5,9 @@ description = "A stub standing in for the external bank API."
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.143.0",
+    "opentelemetry-distro>=0.66b2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2",
+    "opentelemetry-instrumentation-fastapi>=0.66b2",
     "uvicorn>=0.54.0",
 ]
 
