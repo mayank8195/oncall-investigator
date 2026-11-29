@@ -19,7 +19,7 @@ up: ## Build and start the whole system, and wait until it is healthy
 # `up` recreates a container only when its compose.yaml entry changes, not when
 # a config file mounted into it is edited; those are re-read on a restart.
 reload: ## Restart the monitoring tools, so they read edited config files
-	$(COMPOSE) restart otel-collector prometheus loki tempo grafana
+	$(COMPOSE) restart otel-collector prometheus loki tempo grafana alertmanager
 
 down: ## Stop the system; stored data (database, telemetry) is kept
 	$(COMPOSE) down
@@ -61,8 +61,10 @@ test-java: ## Run the payments tests
 	cd services/payments && ./mvnw -q -B test
 
 # Each tool checks its own config, using the image version pinned in compose.yaml
-check-config: ## Check the telemetry config files without starting anything
+check-config: ## Check the telemetry config files and test the alert rules
 	$(COMPOSE) run --rm --no-deps otel-collector validate --config=/etc/otelcol-contrib/config.yaml
 	$(COMPOSE) run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+	$(COMPOSE) run --rm --no-deps --entrypoint promtool --workdir /etc/prometheus/tests prometheus test rules alerts.test.yml
+	$(COMPOSE) run --rm --no-deps --entrypoint amtool alertmanager check-config /etc/alertmanager/alertmanager.yml
 	$(COMPOSE) run --rm --no-deps loki -config.file=/etc/loki/loki.yaml -verify-config
 	$(COMPOSE) run --rm --no-deps tempo -config.file=/etc/tempo/tempo.yaml -config.verify=true

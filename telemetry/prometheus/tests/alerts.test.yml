@@ -1,0 +1,106 @@
+# Unit tests for the alert rules: `promtool test rules` feeds these made-up
+# series into rules/alerts.yml and checks which alerts fire, and when.
+# Run with `make check-config`.
+#
+# Series notation: "0+120x40" means start at 0 and add 120 at each step,
+# 40 times; "_" means no sample at that step. Steps are 15 s, as in the real
+# system: rate() over [1m] needs at least two samples inside the minute.
+# A counter rising by 120 every 15 s is 8 per second.
+
+rule_files:
+  - ../rules/alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # 8 good and 2 failing requests a second: 20% errors
+  - interval: 15s
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="gateway", http_response_status_code="200"}'
+        values: "0+120x40"
+      - series: 'http_server_request_duration_seconds_count{job="gateway", http_response_status_code="502"}'
+        values: "0+30x40"
+    alert_rule_test:
+      # Still pending: the condition has been true for less than a minute
+      - eval_time: 1m
+        alertname: HighErrorRatio
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: HighErrorRatio
+        exp_alerts:
+          - exp_labels:
+              job: gateway
+              severity: critical
+            exp_annotations:
+              summary: "gateway: 20% of requests failing (5xx)"
+
+  # One failed request a minute and nothing else: too little traffic to page
+  - interval: 15s
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="orders", http_response_status_code="500"}'
+        values: "0+0.25x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighErrorRatio
+        exp_alerts: []
+
+  # All requests fine: no alert
+  - interval: 15s
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{job="payments", http_response_status_code="201"}'
+        values: "0+150x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HighErrorRatio
+        exp_alerts: []
+
+  # orders sends telemetry for 10 minutes, then stops; gateway carries on
+  - interval: 15s
+    input_series:
+      - series: 'target_info{job="orders", instance="a"}'
+        values: "1x40 _x40"
+      - series: 'target_info{job="gateway", instance="b"}'
+        values: "1x80"
+    alert_rule_test:
+      # The last sample (at 10m) is still inside the 2-minute window
+      - eval_time: 11m
+        alertname: ServiceSilent
+        exp_alerts: []
+      # Since Prometheus 3 a range excludes its left edge: at 12m the window
+      # is (10m, 12m], so the sample at exactly 10m no longer counts
+      - eval_time: 12m
+        alertname: ServiceSilent
+        exp_alerts:
+          - exp_labels:
+              job: orders
+              severity: critical
+            exp_annotations:
+              summary: "orders: no telemetry for 2 minutes"
+
+  # 10% of requests under 0.1 s, the rest between 0.5 s and 1 s. The 95th
+  # percentile is 94.4% of the way through the (0.5, 1] bucket: 0.972 s
+  - interval: 15s
+    input_series:
+      - series: 'http_server_request_duration_seconds_bucket{job="payments", le="0.1"}'
+        values: "0+15x40"
+      - series: 'http_server_request_duration_seconds_bucket{job="payments", le="0.5"}'
+        values: "0+15x40"
+      - series: 'http_server_request_duration_seconds_bucket{job="payments", le="1"}'
+        values: "0+150x40"
+      - series: 'http_server_request_duration_seconds_bucket{job="payments", le="+Inf"}'
+        values: "0+150x40"
+      - series: 'http_server_request_duration_seconds_count{job="payments", http_response_status_code="201"}'
+        values: "0+150x40"
+    alert_rule_test:
+      # Pending for less than its 2 minutes
+      - eval_time: 2m
+        alertname: HighLatency
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: HighLatency
+        exp_alerts:
+          - exp_labels:
+              job: payments
+              severity: critical
+            exp_annotations:
+              summary: "payments: p95 latency 972.2ms"

@@ -1,0 +1,124 @@
+# Alert rules. Prometheus evaluates each expression every 15 s; when it is
+# true for the "for" time, the alert fires and is sent to Alertmanager.
+#
+# Symptoms first (PROJECT.md D46): alert on what callers feel (failing or slow
+# requests, a service gone quiet), which catches every cause, including
+# unforeseen ones. Saturation and target alerts add the resource view.
+#
+# Labels: severity "critical" for symptoms callers feel, "warning" for the
+# rest. Annotations: a one-line summary for whoever (or whatever) reads it.
+
+groups:
+  - name: symptoms
+    rules:
+      # More than 5% of a service's requests answered with 5xx for a minute.
+      # The second condition (at least 3 requests a minute) stops a single
+      # failed request in a quiet minute from counting as 100%.
+      - alert: HighErrorRatio
+        expr: |
+          (
+            sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[1m]))
+            / sum by (job) (rate(http_server_request_duration_seconds_count[1m]))
+          ) > 0.05
+          and sum by (job) (rate(http_server_request_duration_seconds_count[1m])) > 0.05
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}: {{ $value | humanizePercentage }} of requests failing (5xx)"
+
+      # 95% of requests should finish under 500 ms; normal p95 is under 200 ms
+      - alert: HighLatency
+        expr: |
+          histogram_quantile(0.95, sum by (job, le) (rate(http_server_request_duration_seconds_bucket[1m]))) > 0.5
+          and sum by (job) (rate(http_server_request_duration_seconds_count[1m])) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}: p95 latency {{ $value | humanizeDuration }}"
+
+      # A service that sent telemetry in the last hour but nothing in the last
+      # 2 minutes. Services push their metrics, so a stopped service does not
+      # show up as "down"; it just goes quiet. target_info is written on every
+      # push, every 15 s, even with no traffic.
+      - alert: ServiceSilent
+        expr: |
+          group by (job) (max_over_time(target_info{job!=""}[1h]))
+          unless group by (job) (max_over_time(target_info{job!=""}[2m]))
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }}: no telemetry for 2 minutes"
+
+  - name: saturation
+    rules:
+      # Requests are queueing for a database connection in payments' pool
+      - alert: ConnectionPoolWaiting
+        expr: sum by (job) (db_client_connections_pending_requests) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }}: {{ $value }} requests waiting for a database connection"
+
+      # A container above 90% of its memory limit; next comes an OOM kill.
+      # A container without a limit reports the whole VM's memory as its
+      # limit, so this then means the VM itself is nearly full
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          sum by (compose_service) (container_memory_usage_total_bytes)
+          / sum by (compose_service) (container_memory_usage_limit_bytes) > 0.9
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.compose_service }}: memory at {{ $value | humanizePercentage }} of its limit"
+
+      # The kernel holds a container back in more than a quarter of periods
+      - alert: ContainerCPUThrottled
+        expr: |
+          sum by (compose_service) (rate(container_cpu_throttling_data_throttled_periods_total[1m]))
+          / sum by (compose_service) (rate(container_cpu_throttling_data_periods_total[1m])) > 0.25
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.compose_service }}: CPU throttled in {{ $value | humanizePercentage }} of periods"
+
+      # Docker restarted a container (a crash, or an out-of-memory kill)
+      - alert: ContainerRestarted
+        expr: sum by (compose_service) (increase(container_restarts_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.compose_service }}: restarted in the last 5 minutes"
+
+  - name: targets
+    rules:
+      # Prometheus cannot collect from one of its pages (itself, the
+      # Collector, an exporter)
+      - alert: ScrapeTargetDown
+        expr: up == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Prometheus cannot reach {{ $labels.job }} ({{ $labels.instance }})"
+
+      # The exporter is up but cannot reach its database
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Postgres exporter cannot reach Postgres"
+
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The Redis exporter cannot reach Redis"

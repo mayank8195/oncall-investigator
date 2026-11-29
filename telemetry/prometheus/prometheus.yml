@@ -10,6 +10,16 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
+# Alert rules, evaluated every 15 s (tests for them are in tests/)
+rule_files:
+  - rules/alerts.yml
+
+# Where firing alerts are sent
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 otlp:
   # Keep service.name and service.instance.id as labels on target_info,
   # so it can be joined with the job and instance labels of other metrics
@@ -41,6 +51,11 @@ scrape_configs:
   - job_name: otel-collector
     static_configs:
       - targets: ["otel-collector:8888"]
+
+  # Alertmanager's own health: alerts received, notifications sent and failed
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
 
   # Exporters: small programs that read a tool's statistics and show them on
   # a page in Prometheus's format. If an exporter cannot be reached, up = 0.
