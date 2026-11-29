@@ -88,6 +88,9 @@ services:
     environment:
       <<: *otel-env
       OTEL_SERVICE_NAME: payments
+      # Also report requests in progress (http.server.active_requests), as the
+      # Python services do by default; the Java agent leaves it off otherwise
+      OTEL_INSTRUMENTATION_HTTP_SERVER_EMIT_EXPERIMENTAL_TELEMETRY: "true"
       DATABASE_URL: jdbc:postgresql://postgres:5432/payments
       DATABASE_USER: payments
       DATABASE_PASSWORD: payments
@@ -275,6 +278,7 @@ services:
       GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
     volumes:
       - ../telemetry/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../telemetry/grafana/dashboards:/etc/grafana/dashboards:ro
     ports:
       - "127.0.0.1:3000:3000"
     healthcheck:
