@@ -1,0 +1,99 @@
+# Notes
+
+Measurements, failures and observations, newest first. Numbers here are
+measured, not estimated; each entry says how.
+
+Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
+Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
+
+## 29 Nov 2026: the monitoring stack (Phase 2)
+
+### Memory under load
+
+Three minutes of `make load` (10 iterations a second, 3,150 requests, none
+failed, p95 81 ms) on the seeded system (a million orders). `docker stats`
+sampled before the load and every 30 s during it; "peak" is the largest of the
+six samples for each container. MiB.
+
+| Container | At rest | Peak under load |
+|---|---:|---:|
+| payments | 369 | 398 |
+| grafana | 390 | 324 |
+| tempo | 83 | 147 |
+| otel-collector | 80 | 115 |
+| postgres | 51 | 113 |
+| orders | 84 | 87 |
+| loki | 79 | 77 |
+| prometheus | 60 | 60 |
+| gateway | 51 | 54 |
+| mock-bank | 48 | 48 |
+| alertmanager | 25 | 27 |
+| loadgen (k6) | – | 27 |
+| postgres-exporter | 13 | 17 |
+| redis-exporter | 11 | 14 |
+| alert-sink | 15 | 13 |
+| changefeed | 11 | 11 |
+| redis | 14 | 10 |
+| toxiproxy | 4 | 5 |
+| **Total** (largest single sample) | **1,391** | **1,489** |
+
+- **What the Mac gives up is larger: about 4.2 GB**, the resident memory of
+  OrbStack's VM process as macOS reports it (`ps`), measured just after the
+  run. The VM also holds Linux's file cache (database and Prometheus files,
+  images) and memory it has not yet returned to macOS. On a 16 GB Mac this
+  leaves ample room; `PROJECT.md` 5.1's threshold (cut retention above about
+  8 GB of containers) is far away.
+- Monitoring costs more than the system it watches: the Collector, the three
+  stores (Prometheus, Loki, Tempo), Alertmanager and Grafana take about
+  720 MiB at rest, and about 770 MiB with the exporters, sink and watcher;
+  the four services with Postgres, Redis and Toxiproxy about 620 MiB.
+- Grafana is the second-largest container, at about a third of a gigabyte
+  with three small dashboards. Its memory went down during the load: it is
+  not driven by traffic.
+- Tempo grew most under load (83 to 147 MiB): it holds recent traces in
+  memory before writing them as blocks.
+
+### Fresh clone
+
+The repository cloned from GitHub into an empty folder and run under its own
+Compose project name (`COMPOSE_PROJECT_NAME=oncall-fresh`), so it had its own
+empty volumes and none of the gitignored local files. The main system was
+stopped first, to free the ports.
+
+| Step | Result |
+|---|---|
+| `make up` | Healthy after 32 s (with this Mac's Docker build cache; a machine that has never built the images also downloads and builds them first) |
+| `make seed`, `make smoke` | Seeded; the smoke payment reached the bank |
+| Dashboard data complete: request rate for all four services, memory for 18 containers, `pg_up`, `redis_up`, payments' JVM metrics | 30 s after traffic started, 71 s after `make up` started |
+| Grafana | The three dashboards loaded |
+| Alerts | None firing |
+| Change feed | 14 records (container starts) for the project `oncall-fresh` |
+| Tempo, Loki | Traces from mock-bank; logs from payments |
+| Four minutes of `make load` | 0 of 4,192 requests failed, 10 iterations a second |
+
+Preparing this check showed that the change feed's watcher would only watch a
+project named `oncall-investigator`, so a copy under another name would record
+nothing; it now takes the name of the project it runs in, and the run above
+confirms it.
+
+### Observations
+
+- **The Docker VM paused for about 80 s** during a load run (06:29:32 to
+  06:30:51 UTC). Prometheus recorded nothing from its own scrapes in that
+  window; three requests took 65 s although the gateway gives up after 5 s;
+  the 4-minute k6 run took 5 minutes 4 seconds. The macOS log had no sleep or
+  wake event, so the cause is unknown. Matters for overnight captures in
+  Phase 5: such a pause looks like an incident with no cause (risk added in
+  `PROJECT.md` section 11).
+- **Payments runs the Serial garbage collector**, chosen by the JVM because
+  the container has 768 MB, below the about 1.8 GB a "server-class" machine
+  needs before the JVM picks G1 (`java -XX:+PrintFlagsFinal`:
+  `UseSerialGC = true {ergonomic}`).
+- **orders rolls back about once per request** (about 10 rollbacks a second
+  at about 8.5 requests a second): SQLAlchemy ends every session that has not
+  just committed with `ROLLBACK`. Normal here, and a misleading signal.
+- **An idle Python service sends no metrics after a restart**, so the
+  `ServiceSilent` alert assumes traffic. Payments always sends (JVM metrics).
+- **Stopping orders under traffic** fired `HighErrorRatio` for the gateway
+  after 86 s and `ServiceSilent` for orders after 132 s; both cleared within
+  53 s of starting it again.
