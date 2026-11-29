@@ -28,6 +28,14 @@ spring:
     # JSON uses snake_case (order_id), Java uses camelCase (orderId)
     property-naming-strategy: SNAKE_CASE
 
+logging:
+  structured:
+    format:
+      # One JSON object per line on the console, in Logstash's field names
+      # (@timestamp, level, logger_name, message). The OpenTelemetry Java
+      # agent adds trace_id and span_id to every line logged during a request
+      console: logstash
+
 bank:
   # The bank is reached through Toxiproxy, never directly
   base-url: ${BANK_URL:http://localhost:8666}

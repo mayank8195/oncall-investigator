@@ -34,7 +34,7 @@ load generator -> gateway -> orders -> payments -> Toxiproxy -> mock-bank
 | [`services/payments`](services/payments) | Java 21, Spring Boot. Charges an order through the bank, once, however often it is asked |
 | [`services/mock-bank`](services/mock-bank) | Python. A stub for the external bank, reached through Toxiproxy so that it can be made slow or unreachable |
 | [`compose/`](compose) | Docker Compose: the services, Postgres, Redis, Toxiproxy and the monitoring tools |
-| [`telemetry/`](telemetry) | Monitoring, in progress: an OpenTelemetry Collector forwarding to Prometheus (metrics), Loki (logs) and Tempo (traces), shown in Grafana. Every service sends traces and metrics, so one request can be followed from the gateway to the bank; logs are not sent yet |
+| [`telemetry/`](telemetry) | Monitoring, in progress: an OpenTelemetry Collector forwarding to Prometheus (metrics), Loki (logs) and Tempo (traces), shown in Grafana. Every service sends traces, metrics and JSON logs, so one request can be followed from the gateway to the bank, and from a log line to its trace |
 | [`scripts/seed/`](scripts/seed) | Synthetic data: 200 products, a million orders, 200,000 charges |
 | [`loadgen/`](loadgen) | A k6 script that sends steady traffic |
 | [`docs/discovery.md`](docs/discovery.md) | The requirements: the problem, constraints, proposed approach, success metrics and risks |

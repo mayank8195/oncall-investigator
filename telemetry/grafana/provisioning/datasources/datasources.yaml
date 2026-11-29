@@ -20,8 +20,37 @@ datasources:
     type: loki
     uid: loki
     url: http://loki:3100
+    jsonData:
+      # A log line's trace_id (structured metadata, which Grafana treats like
+      # a label) becomes a link that opens the trace in Tempo
+      derivedFields:
+        - name: trace_id
+          matcherType: label
+          matcherRegex: trace_id
+          datasourceUid: tempo
+          url: "$${__value.raw}"
+          urlDisplayLabel: "Open trace"
 
+  # In this file "$$" stands for a literal "$": Grafana replaces $NAME with
+  # environment variables when it reads it, and ${__...} must reach the
+  # data source untouched.
   - name: Tempo
     type: tempo
     uid: tempo
     url: http://tempo:3200
+    jsonData:
+      # From a span, a button that finds the logs written during its trace,
+      # in the same service
+      tracesToLogsV2:
+        datasourceUid: loki
+        # ${__tags} becomes {service_name="<the span's service.name>"}, from
+        # the mapping below; then only lines with this trace's ID are kept
+        customQuery: true
+        query: '{$${__tags}} | trace_id="$${__trace.traceId}"'
+        tags:
+          - key: service.name
+            value: service_name
+        # Widen the log search around the span: clocks and batching can put a
+        # log line slightly outside the span's own start and end
+        spanStartTimeShift: "-1m"
+        spanEndTimeShift: "1m"

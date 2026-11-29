@@ -16,8 +16,11 @@ x-otel-env: &otel-env
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
   # Send metrics every 15 s (the default is 60 s), in step with Prometheus
   OTEL_METRIC_EXPORT_INTERVAL: "15000"
-  # Logs are not sent yet
-  OTEL_LOGS_EXPORTER: none
+  # Send logs too, each tied to the trace and span it was written in
+  OTEL_LOGS_EXPORTER: otlp
+  # Python: also put the trace and span IDs on each log record, so the JSON
+  # lines on stdout can print them
+  OTEL_PYTHON_LOG_CORRELATION: "true"
   # Use the current standard names (http.server.request.duration, in seconds)
   # instead of the old ones Python still defaults to, so that Python and Java
   # services report the same metric names

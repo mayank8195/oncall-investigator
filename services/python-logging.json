@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "disable_existing_loggers": false,
+  "formatters": {
+    "json": {
+      "()": "pythonjsonlogger.json.JsonFormatter",
+      "fmt": "%(levelname)s %(name)s %(message)s %(otelTraceID)s %(otelSpanID)s",
+      "timestamp": "@timestamp",
+      "rename_fields": {
+        "levelname": "level",
+        "name": "logger_name",
+        "otelTraceID": "trace_id",
+        "otelSpanID": "span_id",
+        "exc_info": "stack_trace"
+      },
+      "reserved_attrs": [
+        "args", "asctime", "created", "exc_info", "exc_text", "filename",
+        "funcName", "levelname", "levelno", "lineno", "message", "module",
+        "msecs", "msg", "name", "pathname", "process", "processName",
+        "relativeCreated", "stack_info", "taskName", "thread", "threadName",
+        "color_message", "otelTraceID", "otelSpanID", "otelTraceSampled",
+        "otelServiceName"
+      ]
+    }
+  },
+  "handlers": {
+    "stdout": {
+      "class": "logging.StreamHandler",
+      "formatter": "json",
+      "stream": "ext://sys.stdout"
+    }
+  },
+  "root": {
+    "level": "INFO",
+    "handlers": ["stdout"]
+  },
+  "loggers": {
+    "uvicorn.access": {"level": "WARNING"},
+    "httpx": {"level": "WARNING"}
+  }
+}
