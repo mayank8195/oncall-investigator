@@ -301,7 +301,8 @@ services:
     command: ["python", "/app/watcher.py"]
     environment:
       CHANGES_FILE: /data/changes.jsonl
-      COMPOSE_PROJECT: oncall-investigator
+      # The project actually running, so a copy under another name watches itself
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME}
     volumes:
       - ../changefeed:/app:ro
       - ../changefeed/data:/data
