@@ -27,6 +27,7 @@ evals/snapshots/
 PROJECT.md
 DEEP_DIVE.md
 CROSS_QUESTIONS.md
+STORIES.md
 
 # Change feed: deployed settings and the feed itself
 compose/deploys/
