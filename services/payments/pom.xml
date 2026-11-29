@@ -29,16 +29,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
-        <!-- Health and metrics endpoints under /actuator -->
+        <!-- Health endpoints under /actuator. Metrics come from the OpenTelemetry
+             Java agent instead, with the same names as the Python services -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
-        </dependency>
-        <!-- Publishes metrics in the format Prometheus reads -->
-        <dependency>
-            <groupId>io.micrometer</groupId>
-            <artifactId>micrometer-registry-prometheus</artifactId>
-            <scope>runtime</scope>
         </dependency>
         <!-- Database access through JPA and Hibernate, with the HikariCP connection pool -->
         <dependency>
