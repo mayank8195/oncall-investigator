@@ -1,0 +1,66 @@
+# The OpenTelemetry Collector: the one place every service sends its
+# telemetry to. It receives metrics, logs and traces over OTLP and forwards
+# each kind to the tool that stores it:
+#
+#   metrics -> Prometheus    logs -> Loki    traces -> Tempo
+#
+# Services know only this address, so a storage tool can be changed here
+# without touching any service.
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  # Refuse new data when the Collector nears its memory limit, instead of
+  # being OOM-killed and losing everything it holds
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+
+  # Send data in groups instead of one item at a time
+  batch:
+
+exporters:
+  otlp_http/prometheus:
+    endpoint: http://prometheus:9090/api/v1/otlp
+
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp
+
+  otlp_grpc/tempo:
+    endpoint: tempo:4317
+    tls:
+      # Plain connection inside the Compose network
+      insecure: true
+
+service:
+  telemetry:
+    metrics:
+      # The Collector's own metrics, on a page Prometheus scrapes
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 0.0.0.0
+                port: 8888
+
+  pipelines:
+    # memory_limiter must come first, so it can refuse data before any work
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_http/loki]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp_grpc/tempo]

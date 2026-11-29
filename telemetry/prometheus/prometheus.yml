@@ -1,0 +1,36 @@
+# Prometheus: stores metrics and evaluates alert rules.
+#
+# Metrics reach it two ways:
+#   - pushed: the Collector sends every service's metrics to /api/v1/otlp
+#     (switched on by --web.enable-otlp-receiver in compose.yaml)
+#   - pulled: Prometheus collects ("scrapes") the pages listed under
+#     scrape_configs every 15 seconds
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+otlp:
+  # Keep service.name and service.instance.id as labels on target_info,
+  # so it can be joined with the job and instance labels of other metrics
+  keep_identifying_resource_attributes: true
+
+storage:
+  tsdb:
+    # Metrics older than two days are deleted
+    retention:
+      time: 2d
+    # Pushed data can arrive a little late or out of order (batches, retries);
+    # accept samples up to 10 minutes old instead of dropping them
+    out_of_order_time_window: 10m
+
+scrape_configs:
+  # Prometheus's own health
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # The Collector's own health: data received, sent and dropped
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8888"]

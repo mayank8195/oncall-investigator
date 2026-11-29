@@ -5,7 +5,7 @@ COMPOSE := docker compose -f compose/compose.yaml
 PYTHON_SERVICES := gateway orders mock-bank
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java
+.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java check-config
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -16,10 +16,10 @@ install: ## Install every Python service's packages into .venv
 up: ## Build and start the whole system, and wait until it is healthy
 	$(COMPOSE) up --build --detach --wait
 
-down: ## Stop the system; the database keeps its data
+down: ## Stop the system; stored data (database, telemetry) is kept
 	$(COMPOSE) down
 
-clean: ## Stop the system and delete the database's data
+clean: ## Stop the system and delete all stored data
 	$(COMPOSE) down --volumes
 
 ps: ## Show each container and its health
@@ -54,3 +54,10 @@ test-python: ## Run the Python tests, one service at a time
 
 test-java: ## Run the payments tests
 	cd services/payments && ./mvnw -q -B test
+
+# Each tool checks its own config, using the image version pinned in compose.yaml
+check-config: ## Check the telemetry config files without starting anything
+	$(COMPOSE) run --rm --no-deps otel-collector validate --config=/etc/otelcol-contrib/config.yaml
+	$(COMPOSE) run --rm --no-deps --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+	$(COMPOSE) run --rm --no-deps loki -config.file=/etc/loki/loki.yaml -verify-config
+	$(COMPOSE) run --rm --no-deps tempo -config.file=/etc/tempo/tempo.yaml -config.verify=true

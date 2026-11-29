@@ -2,6 +2,7 @@
 # Use it through the Makefile: `make up`, `make down`, `make seed`, `make load`.
 #
 # Request flow:  gateway -> orders -> payments -> toxiproxy -> mock-bank
+# Telemetry:     services -> otel-collector -> prometheus, loki, tempo -> grafana
 # Passwords here are for local development only.
 
 name: oncall-investigator
@@ -149,5 +150,94 @@ services:
       gateway:
         condition: service_healthy
 
+  # ---- Telemetry ----
+  # No service depends on these: an application must keep working when its
+  # monitoring is down. Telemetry it cannot send is dropped, not waited for.
+  # The Collector, Loki and Tempo images have no shell, so Docker cannot run
+  # a health check inside them.
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    volumes:
+      - ../telemetry/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    # The Collector's memory_limiter works from this limit
+    mem_limit: 256m
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_started
+      tempo:
+        condition: service_started
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Accept metrics pushed by the Collector at /api/v1/otlp
+      - --web.enable-otlp-receiver
+    volumes:
+      - ../telemetry/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      # Prometheus's own web page, for trying queries
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ../telemetry/loki.yaml:/etc/loki/loki.yaml:ro
+      - loki-data:/loki
+    restart: unless-stopped
+
+  tempo:
+    image: grafana/tempo:3.1.1
+    command: ["-config.file=/etc/tempo/tempo.yaml"]
+    volumes:
+      - ../telemetry/tempo.yaml:/etc/tempo/tempo.yaml:ro
+      - tempo-data:/var/tempo
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      # Local only: open without a login, with full rights
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      # No usage statistics or update checks sent out
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - ../telemetry/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      loki:
+        condition: service_started
+      tempo:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   postgres-data:
+  prometheus-data:
+  loki-data:
+  tempo-data:
