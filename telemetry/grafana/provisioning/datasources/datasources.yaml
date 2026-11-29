@@ -1,0 +1,27 @@
+# Grafana reads this file at start-up and creates these data sources,
+# so nobody has to add them by hand in the web interface.
+# Each has a fixed uid: dashboards saved in this repository refer to a data
+# source by its uid, so the uid must be the same on every machine.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      # How often new samples arrive; Grafana uses it to choose
+      # sensible query steps
+      timeInterval: 15s
+
+  - name: Loki
+    type: loki
+    uid: loki
+    url: http://loki:3100
+
+  - name: Tempo
+    type: tempo
+    uid: tempo
+    url: http://tempo:3200

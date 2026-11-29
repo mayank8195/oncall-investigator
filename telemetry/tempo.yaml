@@ -1,0 +1,37 @@
+# Tempo: stores traces. The Collector sends them here over OTLP;
+# Grafana reads them back on port 3200.
+
+server:
+  http_listen_port: 3200
+
+# Lets Grafana show search results while a search is still running
+stream_over_http_enabled: true
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+query_frontend:
+  # Tempo 3 hides traces newer than 30 s from search by default; 5 s is
+  # enough here and lets a request just sent be found straight away
+  query_end_cutoff: 5s
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+backend_worker:
+  compaction:
+    # Traces older than two days are deleted
+    block_retention: 48h
+
+# Do not send anonymous usage statistics to Grafana Labs
+usage_report:
+  reporting_enabled: false
