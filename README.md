@@ -2,7 +2,7 @@
 
 An AI agent that investigates production alerts and reports the likely root cause with its evidence, and a benchmark that measures how often the agent is right.
 
-> **Status: the system runs; the agent does not exist yet.** The services, database, cache and load generator are built and start with one command. Monitoring, the fault injector, the agent and the benchmark come next. This page is updated as each part is added.
+> **Status: the system and its monitoring run; the agent does not exist yet.** The services, database, cache and load generator are built, with metrics, logs, traces, dashboards, alerts and a change feed, and all start with one command. The fault injector, the agent and the benchmark come next. This page is updated as each part is added.
 
 ## The problem
 
