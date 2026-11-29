@@ -44,6 +44,19 @@ processors:
         # Health checks of payments, out of the request metrics too
         - 'IsMatch(attributes["http.route"], "^/actuator")'
 
+  # Python's logging instrumentation adds the four otel* fields to every log
+  # record so they can be printed on stdout (as trace_id and span_id). Sent
+  # over OTLP they would only repeat the trace context the record already
+  # carries. color_message is uvicorn's copy of a message with terminal
+  # colour codes. All five are removed here.
+  attributes/python-log-duplicates:
+    actions:
+      - {key: otelTraceID, action: delete}
+      - {key: otelSpanID, action: delete}
+      - {key: otelTraceSampled, action: delete}
+      - {key: otelServiceName, action: delete}
+      - {key: color_message, action: delete}
+
   # Send data in groups instead of one item at a time
   batch:
 
@@ -79,7 +92,7 @@ service:
       exporters: [otlp_http/prometheus]
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, attributes/python-log-duplicates, batch]
       exporters: [otlp_http/loki]
     traces:
       receivers: [otlp]

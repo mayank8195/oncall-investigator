@@ -32,6 +32,8 @@ RUN uv sync --frozen --no-dev --package mock-bank
 
 # The code last. It changes often, and only this layer is rebuilt when it does.
 COPY services/mock-bank/app services/mock-bank/app
+# How the Python services log: JSON lines on stdout, shared by all three
+COPY services/python-logging.json services/
 
 # Run as an ordinary user, not root
 RUN useradd --system --no-create-home app
@@ -39,6 +41,8 @@ USER app
 
 WORKDIR /repo/services/mock-bank
 EXPOSE 8002
-# opentelemetry-instrument hooks tracing and metrics into FastAPI and the other
-# libraries before the app is imported; its settings come from OTEL_* variables
-CMD ["opentelemetry-instrument", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002"]
+# opentelemetry-instrument hooks tracing, metrics and logs into FastAPI and the
+# other libraries before the app is imported; its settings come from OTEL_* variables.
+# --log-config: uvicorn sets up logging from this file (JSON lines with trace IDs)
+CMD ["opentelemetry-instrument", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002", \
+     "--log-config", "/repo/services/python-logging.json"]
