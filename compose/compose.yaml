@@ -7,6 +7,24 @@
 
 name: oncall-investigator
 
+# Telemetry settings shared by every instrumented service. The OTEL_* names
+# are OpenTelemetry's standard, read the same way by every language's SDK.
+# Each service adds its own OTEL_SERVICE_NAME.
+x-otel-env: &otel-env
+  # Where to send: the Collector's OTLP/HTTP port
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+  OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+  # Send metrics every 15 s (the default is 60 s), in step with Prometheus
+  OTEL_METRIC_EXPORT_INTERVAL: "15000"
+  # Logs are not sent yet
+  OTEL_LOGS_EXPORTER: none
+  # Use the current standard names (http.server.request.duration, in seconds)
+  # instead of the old ones Python still defaults to, so that Python and Java
+  # services report the same metric names
+  OTEL_SEMCONV_STABILITY_OPT_IN: http
+  # Health checks run every 5 s; leave them out of traces and request metrics
+  OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: "health,ready"
+
 services:
   postgres:
     image: postgres:17.11-alpine
@@ -38,6 +56,9 @@ services:
     build:
       context: ..
       dockerfile: services/mock-bank/Dockerfile
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: mock-bank
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=2)"]
       interval: 5s
@@ -99,6 +120,8 @@ services:
       context: ..
       dockerfile: services/orders/Dockerfile
     environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: orders
       DATABASE_URL: postgresql+psycopg://orders:orders@postgres:5432/orders
       REDIS_URL: redis://redis:6379/0
       PAYMENTS_URL: http://payments:8080
@@ -121,6 +144,8 @@ services:
       context: ..
       dockerfile: services/gateway/Dockerfile
     environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: gateway
       ORDERS_URL: http://orders:8001
     ports:
       # The only service reachable from the Mac, and only from the Mac itself
