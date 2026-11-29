@@ -1,0 +1,19 @@
+# Grafana reads this file at start-up and loads every dashboard JSON file in
+# the folder below (mounted from telemetry/grafana/dashboards/).
+# The files are the source: edits made in Grafana's web page cannot be saved
+# over them. To change a dashboard, edit its JSON file; Grafana notices the
+# change within 30 seconds.
+
+apiVersion: 1
+
+providers:
+  - name: oncall-investigator
+    folder: On-call Investigator
+    type: file
+    # Grafana cannot delete these dashboards, and cannot save changes to them
+    disableDeletion: true
+    allowUiUpdates: false
+    # How often Grafana checks the folder for changed files, in seconds
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards
