@@ -39,8 +39,9 @@ management:
   endpoints:
     web:
       exposure:
-        # The only actuator endpoints reachable over HTTP
-        include: health,prometheus
+        # The only actuator endpoint reachable over HTTP. Metrics are sent by
+        # the OpenTelemetry Java agent, not served here
+        include: health
   endpoint:
     health:
       # Adds /actuator/health/liveness and /actuator/health/readiness

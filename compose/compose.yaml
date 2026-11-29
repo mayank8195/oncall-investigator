@@ -83,6 +83,8 @@ services:
     build:
       context: ../services/payments
     environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: payments
       DATABASE_URL: jdbc:postgresql://postgres:5432/payments
       DATABASE_USER: payments
       DATABASE_PASSWORD: payments

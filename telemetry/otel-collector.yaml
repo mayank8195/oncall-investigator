@@ -23,15 +23,26 @@ processors:
     limit_percentage: 80
     spike_limit_percentage: 20
 
-  # Drop the "http send" and "http receive" spans that FastAPI's
-  # instrumentation adds inside every request. They are internal steps of
-  # the web server, last microseconds and explain nothing. FastAPI can only
-  # leave them out through code, not through a setting.
-  filter/asgi-internals:
+  # Drop telemetry that explains nothing. Anything matching one of these
+  # conditions is removed; everything else passes.
+  filter/noise:
     error_mode: ignore
     traces:
       span:
+        # The "http send" and "http receive" steps FastAPI's instrumentation
+        # adds inside every request: web-server internals of a few
+        # microseconds. FastAPI can leave them out only through code.
         - 'IsMatch(name, " http (send|receive)$")'
+        # Docker's health checks of payments, every 5 s. The Java agent has
+        # no setting to leave them out (the Python services do).
+        - 'IsMatch(attributes["url.path"], "^/actuator")'
+        # Database calls with an empty statement: the Postgres driver checking
+        # that a connection is alive. Always the last step, never a parent.
+        - 'attributes["db.statement"] == ""'
+    metrics:
+      datapoint:
+        # Health checks of payments, out of the request metrics too
+        - 'IsMatch(attributes["http.route"], "^/actuator")'
 
   # Send data in groups instead of one item at a time
   batch:
@@ -64,7 +75,7 @@ service:
     # memory_limiter must come first, so it can refuse data before any work
     metrics:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, filter/noise, batch]
       exporters: [otlp_http/prometheus]
     logs:
       receivers: [otlp]
@@ -72,5 +83,5 @@ service:
       exporters: [otlp_http/loki]
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, filter/asgi-internals, batch]
+      processors: [memory_limiter, filter/noise, batch]
       exporters: [otlp_grpc/tempo]
