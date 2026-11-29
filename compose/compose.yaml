@@ -190,6 +190,14 @@ services:
     image: otel/opentelemetry-collector-contrib:0.166.0
     volumes:
       - ../telemetry/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+      # The Docker daemon's socket, for container CPU and memory. Whatever can
+      # use this socket can control every container and the machine, so only
+      # trusted images get it. ":ro" protects the socket file, not the API
+      # behind it (DEEP_DIVE.md section 7.3).
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    # The socket belongs to group 0; the Collector runs as user 10001, so it
+    # joins that group instead of running as root
+    group_add: ["0"]
     # The Collector's memory_limiter works from this limit
     mem_limit: 256m
     depends_on:
@@ -235,6 +243,23 @@ services:
     volumes:
       - ../telemetry/tempo.yaml:/etc/tempo/tempo.yaml:ro
       - tempo-data:/var/tempo
+    restart: unless-stopped
+
+  # Exporters: Prometheus collects from them every 15 s. If one stops
+  # answering, Prometheus records up = 0 for it, so they need no health check.
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      # The monitoring login: can read statistics, not data (postgres/init/02-*)
+      DATA_SOURCE_URI: postgres:5432/postgres?sslmode=disable
+      DATA_SOURCE_USER: monitoring
+      DATA_SOURCE_PASS: monitoring
+    restart: unless-stopped
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.99.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
     restart: unless-stopped
 
   grafana:
