@@ -14,6 +14,13 @@ otlp:
   # Keep service.name and service.instance.id as labels on target_info,
   # so it can be joined with the job and instance labels of other metrics
   keep_identifying_resource_attributes: true
+  # Other resource attributes stay on target_info only, unless listed here:
+  # these become labels on every metric that has them. Container metrics have
+  # no service.name, so without these every container's numbers would land
+  # on the same series
+  promote_resource_attributes:
+    - container.name
+    - compose.service
 
 storage:
   tsdb:
@@ -34,3 +41,15 @@ scrape_configs:
   - job_name: otel-collector
     static_configs:
       - targets: ["otel-collector:8888"]
+
+  # Exporters: small programs that read a tool's statistics and show them on
+  # a page in Prometheus's format. If an exporter cannot be reached, up = 0.
+  # Postgres: connections, transactions, locks, per database
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  # Redis: up or down, memory, clients, cache hits and misses
+  - job_name: redis
+    static_configs:
+      - targets: ["redis-exporter:9121"]

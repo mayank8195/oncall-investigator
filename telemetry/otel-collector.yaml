@@ -6,6 +6,8 @@
 #
 # Services know only this address, so a storage tool can be changed here
 # without touching any service.
+#
+# It also reads every container's CPU and memory from the Docker daemon.
 
 receivers:
   otlp:
@@ -14,6 +16,35 @@ receivers:
         endpoint: 0.0.0.0:4317
       http:
         endpoint: 0.0.0.0:4318
+
+  # Every container's CPU, memory, network and disk use, asked of the Docker
+  # daemon through its socket (the same numbers `docker stats` shows).
+  # Access to the socket is access to the whole machine: see compose.yaml.
+  docker_stats:
+    endpoint: unix:///var/run/docker.sock
+    collection_interval: 15s
+    # Also record the container's Compose service name (orders, payments...),
+    # which Compose puts on each container as a label. It arrives as the
+    # resource attribute container.label.com.docker.compose.service
+    container_labels_to_resource_attributes:
+      - strict: com.docker.compose.service
+    # Off by default; switched on for faults that show up here first
+    metrics:
+      # CPU saturation: the limit, and how often the kernel held the
+      # container back because it had used its share
+      container.cpu.limit:
+        enabled: true
+      container.cpu.throttling_data.periods:
+        enabled: true
+      container.cpu.throttling_data.throttled_periods:
+        enabled: true
+      container.cpu.throttling_data.throttled_time:
+        enabled: true
+      # Restarts, e.g. after an out-of-memory kill
+      container.restarts:
+        enabled: true
+      container.uptime:
+        enabled: true
 
 processors:
   # Refuse new data when the Collector nears its memory limit, instead of
@@ -57,6 +88,16 @@ processors:
       - {key: otelServiceName, action: delete}
       - {key: color_message, action: delete}
 
+  # Rename the Compose service attribute to something short enough to query:
+  # Prometheus turns compose.service into the label compose_service
+  resource/compose-service:
+    attributes:
+      - key: compose.service
+        from_attribute: container.label.com.docker.compose.service
+        action: insert
+      - key: container.label.com.docker.compose.service
+        action: delete
+
   # Send data in groups instead of one item at a time
   batch:
 
@@ -89,6 +130,11 @@ service:
     metrics:
       receivers: [otlp]
       processors: [memory_limiter, filter/noise, batch]
+      exporters: [otlp_http/prometheus]
+    # Container metrics read from Docker, kept apart from the services' own
+    metrics/containers:
+      receivers: [docker_stats]
+      processors: [memory_limiter, resource/compose-service, batch]
       exporters: [otlp_http/prometheus]
     logs:
       receivers: [otlp]
