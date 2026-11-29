@@ -248,6 +248,31 @@ services:
       - tempo-data:/var/tempo
     restart: unless-stopped
 
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    volumes:
+      - ../telemetry/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      # Alertmanager's web page: which alerts are firing, and silences
+      - "127.0.0.1:9093:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9093/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Placeholder for the investigator: prints each alert Alertmanager sends.
+  # The investigator's API replaces it in Phase 4.
+  alert-sink:
+    image: python:3.12.15-slim-bookworm
+    command: ["python", "/app/sink.py"]
+    volumes:
+      - ../telemetry/alert-sink:/app:ro
+    # The image runs as root by default; this needs no rights at all
+    user: "65534:65534"
+    restart: unless-stopped
+
   # Exporters: Prometheus collects from them every 15 s. If one stops
   # answering, Prometheus records up = 0 for it, so they need no health check.
   postgres-exporter:

@@ -1,0 +1,23 @@
+# Alertmanager: receives firing alerts from Prometheus and decides who is told,
+# how alerts are grouped, and how often they are repeated.
+# Here every alert goes to one webhook: a placeholder that prints what it
+# receives, until the investigator's API takes its place (Phase 4).
+
+route:
+  receiver: investigator
+  # Alerts with the same name and service travel in one notification
+  group_by: [alertname, job, compose_service]
+  # Wait 10 s after the first alert of a group, to collect others that fire
+  # with it, before sending
+  group_wait: 10s
+  # Then send news of the group (a new alert, or one resolved) at most once a minute
+  group_interval: 1m
+  # Repeat a notification for an alert still firing every 4 hours
+  repeat_interval: 4h
+
+receivers:
+  - name: investigator
+    webhook_configs:
+      - url: http://alert-sink:8080/alerts
+        # Also say when an alert stops firing
+        send_resolved: true
