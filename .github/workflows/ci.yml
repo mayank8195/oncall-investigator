@@ -32,6 +32,10 @@ jobs:
         run: |
           uvx ruff@0.16.10 check .
           uvx ruff@0.16.10 format --check .
+      # The same check as the commit hook, which can be skipped with --no-verify:
+      # every JSON file in git (dashboards, logging and Toxiproxy config) must parse
+      - name: Check JSON files
+        run: git ls-files -z '*.json' | xargs -0 uvx --from pre-commit-hooks==6.0.0 check-json
       - name: Test
         run: make test-python
 
