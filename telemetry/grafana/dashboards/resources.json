@@ -42,8 +42,8 @@
       "gridPos": {
         "x": 0,
         "y": 1,
-        "w": 8,
-        "h": 8
+        "w": 12,
+        "h": 12
       },
       "fieldConfig": {
         "defaults": {
@@ -64,8 +64,14 @@
       ],
       "options": {
         "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
@@ -83,10 +89,10 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 8,
+        "x": 12,
         "y": 1,
-        "w": 8,
-        "h": 8
+        "w": 12,
+        "h": 12
       },
       "fieldConfig": {
         "defaults": {
@@ -107,8 +113,14 @@
       ],
       "options": {
         "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "sortBy": "Last *",
+          "sortDesc": true
         },
         "tooltip": {
           "mode": "multi",
@@ -126,8 +138,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 16,
-        "y": 1,
+        "x": 0,
+        "y": 13,
         "w": 8,
         "h": 8
       },
@@ -171,8 +183,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
-        "y": 9,
+        "x": 8,
+        "y": 13,
         "w": 8,
         "h": 8
       },
@@ -215,14 +227,17 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 8,
-        "y": 9,
-        "w": 16,
+        "x": 16,
+        "y": 13,
+        "w": 8,
         "h": 8
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "softMax": 1,
+          "decimals": 0
         },
         "overrides": []
       },
@@ -255,7 +270,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 17,
+        "y": 21,
         "w": 24,
         "h": 1
       },
@@ -272,7 +287,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 18,
+        "y": 22,
         "w": 4,
         "h": 8
       },
@@ -342,7 +357,7 @@
       },
       "gridPos": {
         "x": 4,
-        "y": 18,
+        "y": 22,
         "w": 10,
         "h": 8
       },
@@ -385,7 +400,7 @@
       },
       "gridPos": {
         "x": 14,
-        "y": 18,
+        "y": 22,
         "w": 10,
         "h": 8
       },
@@ -428,7 +443,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 30,
         "w": 12,
         "h": 8
       },
@@ -480,13 +495,16 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 26,
+        "y": 30,
         "w": 12,
         "h": 8
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "short"
+          "unit": "short",
+          "min": 0,
+          "softMax": 1,
+          "decimals": 0
         },
         "overrides": []
       },
@@ -519,7 +537,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 34,
+        "y": 38,
         "w": 24,
         "h": 1
       },
@@ -536,7 +554,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 35,
+        "y": 39,
         "w": 4,
         "h": 8
       },
@@ -606,7 +624,7 @@
       },
       "gridPos": {
         "x": 4,
-        "y": 35,
+        "y": 39,
         "w": 10,
         "h": 8
       },
@@ -651,7 +669,7 @@
       },
       "gridPos": {
         "x": 14,
-        "y": 35,
+        "y": 39,
         "w": 10,
         "h": 8
       },
@@ -694,7 +712,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 47,
         "w": 12,
         "h": 8
       },
@@ -737,7 +755,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 43,
+        "y": 47,
         "w": 12,
         "h": 8
       },
@@ -776,7 +794,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 51,
+        "y": 55,
         "w": 24,
         "h": 1
       },
@@ -793,7 +811,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 56,
         "w": 8,
         "h": 8
       },
@@ -845,7 +863,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 52,
+        "y": 56,
         "w": 8,
         "h": 8
       },
@@ -888,7 +906,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 52,
+        "y": 56,
         "w": 8,
         "h": 8
       },
