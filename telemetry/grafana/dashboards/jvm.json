@@ -337,7 +337,7 @@
       "id": 10,
       "type": "timeseries",
       "title": "JVM CPU",
-      "description": "Share of the machine's CPU the JVM used.",
+      "description": "CPU the JVM used. 1 = one CPU core fully used, as on the Resources page.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -350,7 +350,7 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "percentunit",
+          "unit": "short",
           "min": 0
         },
         "overrides": []
@@ -362,8 +362,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "jvm_cpu_recent_utilization_ratio{job=\"payments\"}",
-          "legendFormat": "cpu"
+          "expr": "rate(jvm_cpu_time_seconds_total{job=\"payments\"}[$__rate_interval])",
+          "legendFormat": "cores"
         }
       ],
       "options": {

@@ -114,7 +114,8 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
-          "min": 0
+          "min": 0,
+          "softMax": 0.1
         },
         "overrides": []
       },
@@ -257,7 +258,8 @@
       "fieldConfig": {
         "defaults": {
           "unit": "percentunit",
-          "min": 0
+          "min": 0,
+          "softMax": 0.1
         },
         "overrides": []
       },
