@@ -6,6 +6,49 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 5 Dec 2026: time to alert, F07 (Phase 3)
+
+`make load` at the default 10 iterations a second (17.5 requests a second at
+the gateway). Each fault injected with `python3 -m faults inject`; times are
+seconds from the injection to the alert's state in Prometheus's `ALERTS`,
+polled every 5 s, so each is good to about ±5 s. Rule evaluation and metric
+pushes are both every 15 s.
+
+**F07, slow bank, medium** (delay 2477 ± 247 ms, under payments' 3 s bank
+timeout; 4 minutes):
+
+| Alert | Pending | Firing |
+|---|---:|---:|
+| HighLatency payments | 15 | 135 |
+| HighLatency orders | 45 | 165 |
+| HighLatency gateway | 45 | 165 |
+
+No errors. Measured p95 during the fault: gateway about 3.4 s, payments about
+4.8 s. Both read high: the real delay was at most 2.7 s, but the latency
+histogram has no bucket boundary between 2.5 s and 5 s, so `histogram_quantile`
+spreads every request in that bucket evenly across it. After the fault ended:
+gateway and orders alerts cleared in 30 s, payments' in 61 s; `reset`
+reported normal 30 s after that.
+
+**F07, slow bank, high** (delay 3887 ± 388 ms, over the 3 s timeout; stopped
+with SIGTERM after 3 min 5 s):
+
+| Alert | Pending | Firing |
+|---|---:|---:|
+| HighErrorRatio payments | 35 | 95 |
+| HighErrorRatio gateway | 50 | 110 |
+| HighErrorRatio orders | 65 | 125 |
+| HighLatency payments | 35 | 155 |
+| HighLatency gateway | 50 | 170 |
+| HighLatency orders | 65 | 185 |
+
+Payments failed 100% of charges (504 after 3 s); the gateway's error ratio
+settled at 8–9%, which is payments' share of its traffic (8.6%). Every alert
+cleared within 60 s of the stop; `reset` reported normal 30 s later.
+
+**Symptom alert that would start an investigation** (D50; the first gateway
+alert): 165 s for medium, 110 s for high. Both within the 3-minute target.
+
 ## 29 Nov 2026: the monitoring stack (Phase 2)
 
 ### Memory under load

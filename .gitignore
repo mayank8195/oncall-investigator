@@ -32,3 +32,6 @@ STORIES.md
 # Change feed: deployed settings and the feed itself
 compose/deploys/
 changefeed/data/
+
+# Fault injector: the ground truth, i.e. the answers (D54)
+faults/data/

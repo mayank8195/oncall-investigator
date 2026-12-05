@@ -8,8 +8,9 @@ dependencies = [
 ]
 
 [tool.ruff]
-# Where each service's own code lives, so imports of `app` are sorted as ours
-src = ["services/*"]
+# Where our own code lives, so its imports are sorted as ours: the root (faults,
+# changefeed) and each service (`app`)
+src = [".", "services/*"]
 
 [tool.ruff.lint]
 # Added on top of ruff's default rules
