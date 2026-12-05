@@ -25,8 +25,9 @@ x-otel-env: &otel-env
   # instead of the old ones Python still defaults to, so that Python and Java
   # services report the same metric names
   OTEL_SEMCONV_STABILITY_OPT_IN: http
-  # Health checks run every 5 s; leave them out of traces and request metrics
-  OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: "health,ready"
+  # Health checks run every 5 s; leave them out of traces and request metrics.
+  # Also the internal settings API (PROJECT.md D49)
+  OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: "health,ready,internal/settings"
 
 services:
   postgres:
@@ -106,6 +107,8 @@ services:
       DATABASE_PASSWORD: payments
       # The bank is always reached through Toxiproxy
       BANK_URL: http://toxiproxy:8666
+      # Shared secret for the internal settings API, from compose/.env (make up)
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
     mem_limit: 768m
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
@@ -148,6 +151,8 @@ services:
       DATABASE_URL: postgresql+psycopg://orders:orders@postgres:5432/orders
       REDIS_URL: redis://redis:6379/0
       PAYMENTS_URL: http://payments:8080
+      # Shared secret for the internal settings API, from compose/.env (make up)
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/ready', timeout=2)"]
       interval: 5s

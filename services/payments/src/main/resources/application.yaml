@@ -43,6 +43,11 @@ bank:
   # Shorter than the limit orders gives payments, so payments answers first
   read-timeout-ms: ${BANK_READ_TIMEOUT_MS:3000}
 
+internal:
+  # The shared secret for the internal settings API (InternalSettingsController).
+  # Empty: the API refuses everything
+  token: ${INTERNAL_TOKEN:}
+
 management:
   endpoints:
     web:

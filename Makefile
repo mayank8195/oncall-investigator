@@ -13,8 +13,14 @@ help: ## List the commands
 install: ## Install every Python service's packages into .venv
 	uv sync --all-packages
 
-up: ## Build and start the whole system, and wait until it is healthy
+up: compose/.env ## Build and start the whole system, and wait until it is healthy
 	$(COMPOSE) up --build --detach --wait
+
+# A random shared secret for the services' internal settings API, made once per
+# machine. Compose reads compose/.env by itself; git ignores it (.env)
+compose/.env:
+	@echo "INTERNAL_TOKEN=$$(openssl rand -hex 16)" > $@
+	@chmod 600 $@
 
 # `up` recreates a container only when its compose.yaml entry changes, not when
 # a config file mounted into it is edited; those are re-read on a restart.
