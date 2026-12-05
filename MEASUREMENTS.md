@@ -6,6 +6,41 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 5 Dec 2026: time to alert, F05, F06, F08 (Phase 3)
+
+Same load (`make load`, 10 iterations a second). Times are seconds from the
+injector printing "on" (for F05 and F08, after the deploy finished and the
+service was healthy) to the alert's state in `ALERTS`, polled every 15 s, so
+each is good to about ±15 s. Each fault ran 4 minutes (F06 low: 5).
+
+| Fault, severity, setting | First symptom alert | Pending | Firing | What it looked like |
+|---|---|---:|---:|---|
+| F05 low, gateway timeout 48 ms | HighErrorRatio gateway | 60 | 120 | 7–9% of gateway requests failed (504); orders' error rate 0; gateway p95 fell from 0.08 s to 0.06 s |
+| F05 medium, timeout 28 ms | HighErrorRatio gateway | 45 | 105 | 7–10% failed; gateway p95 fell to 0.036 s |
+| F06 low, connections closed after 451 ms | HighLatency gateway and orders | 45 | 165 | p95 0.96 s on both (two Redis calls × 451 ms); no errors |
+| F06 high, connections never closed | HighLatency gateway and orders | 45 | 165 | p95 2.28 s on both (two calls × orders' 1 s limit); no errors |
+| F08 medium, rollout 56% | HighErrorRatio payments | 60 | 120 | 20–35% of payments failed (500); gateway and orders only 2–3%, so no alert there |
+
+**Deploys** (`changefeed/deploy.py`, recreate until healthy): gateway 6.3–6.4 s,
+payments 6.2 s. A deploy that crashed the gateway (`DOWNSTREAM_TIMEOUT_SECONDS=abc`)
+was recorded `failed`, rolled back, and the gateway was healthy again 10 s
+after the deploy began.
+
+**Clearing:** every alert cleared within about 75 s of the fault ending, and
+`reset` reported normal 30 s after that.
+
+**Why F06 needed D56.** Before it, orders waited only 0.2 s for Redis. A
+blackholed route then added about 0.4 s to a product list; orders' p95 read
+0.40 s 15 s in, under the 500 ms alert line, so F06 would never have started
+an investigation. At 1 s it fires at every severity. A refused connection
+(route switched off) costs under 10 ms either way: orders falls straight back
+to Postgres, and nothing user-facing changes.
+
+**Found:** the first F06 run started seconds after orders was recreated; its
+restart errors had not reached the alerts yet, so `inject`'s "is it normal?"
+check passed and a HighErrorRatio from the restart went pending inside the
+incident. `inject` now waits for 30 s of normal, as `reset` does.
+
 ## 5 Dec 2026: time to alert, F07 (Phase 3)
 
 `make load` at the default 10 iterations a second (17.5 requests a second at
