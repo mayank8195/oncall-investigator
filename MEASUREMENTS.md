@@ -1,4 +1,4 @@
-# Notes
+# Measurements
 
 Measurements, failures and observations, newest first. Numbers here are
 measured, not estimated; each entry says how.
