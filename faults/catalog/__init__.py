@@ -1,0 +1,15 @@
+"""Every fault the injector knows, by ID. Each module in this folder defines one fault.
+
+A fault module has:
+  ID, TITLE                   "F07", and one line for people
+  OWNER, FAILURE_MODE         the right answer: which component, failing how
+  ALIASES                     other answers the scorer accepts as the same (D53)
+  SEVERITIES                  per severity, the range each setting is picked from
+  choose(rng, severity)       picks this incident's settings; same seed, same settings
+  apply(settings)             turns the fault on
+  undo()                      turns it off; safe to run when it is already off
+"""
+
+from faults.catalog import f07_slow_bank
+
+FAULTS = {fault.ID: fault for fault in (f07_slow_bank,)}
