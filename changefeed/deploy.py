@@ -8,12 +8,18 @@ the deploy history a real team keeps, and what the investigator reads to ask
 
   python3 changefeed/deploy.py gateway DOWNSTREAM_TIMEOUT_SECONDS=1 -m "Fail over to orders faster"
   python3 changefeed/deploy.py payments --version 1.4.0 -m "New charge flow"
+  python3 changefeed/deploy.py gateway --unset DOWNSTREAM_TIMEOUT_SECONDS -m "Roll back"
   python3 changefeed/deploy.py gateway --reset -m "Back to the defaults"
 
 The settings live in compose/deploys/<service>.env, which compose.yaml reads
 if it exists. A setting that compose.yaml itself sets for the service cannot
 be changed this way (Compose gives compose.yaml's value priority); the check
 after the restart reports it.
+
+A deploy that fails (the service does not come back healthy, or a setting did
+not arrive) is rolled back: the previous settings are put back and the service
+recreated with them (PROJECT.md D52). The record says "failed" and whether the
+rollback worked.
 
 Standard library only. Run from anywhere; paths are relative to this file.
 """
@@ -22,6 +28,7 @@ import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -69,6 +76,12 @@ def next_patch(version: str) -> str:
     return f"{major}.{minor}.{int(patch) + 1}"
 
 
+def next_minor(version: str) -> str:
+    """1.0.3 -> 1.1.0"""
+    major, minor = (version.split(".") + ["0"])[:2]
+    return f"{major}.{int(minor) + 1}.0"
+
+
 def parse_assignments(items: list[str]) -> dict[str, str]:
     settings = {}
     for item in items:
@@ -99,10 +112,27 @@ def append_record(record: dict) -> None:
         feed.write(json.dumps(record) + "\n")
 
 
+def recreate(service: str) -> str | None:
+    """Recreate only this service (not the ones it depends on), and wait until
+    it is healthy again. Compose recreates it because its settings changed.
+    Returns what went wrong, or None."""
+    result = subprocess.run(
+        [*COMPOSE, "up", "--detach", "--no-deps", "--wait", service],
+        capture_output=True,
+        text=True,
+        # A failed restart is recorded, not raised
+        check=False,
+    )
+    if result.returncode == 0:
+        return None
+    return result.stderr.strip().splitlines()[-1] if result.stderr else "compose failed"
+
+
 def deploy(
     service: str,
     changes: dict[str, str],
     *,
+    unset: Iterable[str] = (),
     version: str | None = None,
     reset: bool = False,
     message: str = "",
@@ -112,41 +142,41 @@ def deploy(
     if service not in SERVICES:
         raise SystemExit(f"unknown service {service!r}; one of {', '.join(SERVICES)}")
     path = DEPLOYS / f"{service}.env"
+    existed = path.exists()
     before = read_env(path)
     old_version = version_of(before)
     after = {} if reset else dict(before)
+    for key in unset:
+        after.pop(key, None)
     after.update(changes)
     new_version = version or next_patch(old_version)
     after[VERSION_KEY] = f"service.version={new_version}"
 
     started = datetime.now(UTC)
     write_env(path, after)
-    # Recreate only this service (not the ones it depends on), and wait until
-    # it is healthy again. Compose recreates it because its settings changed.
-    result = subprocess.run(
-        [*COMPOSE, "up", "--detach", "--no-deps", "--wait", service],
-        capture_output=True,
-        text=True,
-        # A failed restart is recorded, not raised
-        check=False,
-    )
-    outcome, problems = "succeeded", []
-    if result.returncode != 0:
-        outcome = "failed"
-        problems.append(
-            result.stderr.strip().splitlines()[-1]
-            if result.stderr
-            else "compose failed"
-        )
-    else:
+    problem = recreate(service)
+    problems = [problem] if problem else []
+    if not problems:
         actual = container_env(service)
         for key, value in after.items():
             if actual.get(key) != value:
                 problems.append(
                     f"{key} is {actual.get(key)!r} in the container, not {value!r}: compose.yaml sets it"
                 )
-        if problems:
-            outcome = "failed"
+    outcome = "failed" if problems else "succeeded"
+
+    rolled_back = None
+    if problems:
+        # Put the previous settings back, so a refused or broken change does
+        # not stay in place for the next deploy to stumble on (D52)
+        if existed:
+            write_env(path, before)
+        else:
+            path.unlink()
+        problem = recreate(service)
+        rolled_back = problem is None
+        if problem:
+            problems.append(f"rollback: {problem}")
 
     keys = sorted(set(before) | set(after))
     record = {
@@ -167,6 +197,7 @@ def deploy(
     }
     if problems:
         record["problems"] = problems
+        record["rolled_back"] = rolled_back
     append_record(record)
     return record
 
@@ -178,6 +209,13 @@ def main() -> None:
     parser.add_argument("service", choices=SERVICES)
     parser.add_argument(
         "settings", nargs="*", metavar="KEY=VALUE", help="environment variables to set"
+    )
+    parser.add_argument(
+        "--unset",
+        action="append",
+        default=[],
+        metavar="KEY",
+        help="drop an earlier deployed setting (repeatable)",
     )
     parser.add_argument(
         "--version", help="the new version (default: the next patch version)"
@@ -192,6 +230,7 @@ def main() -> None:
     record = deploy(
         args.service,
         parse_assignments(args.settings),
+        unset=args.unset,
         version=args.version,
         reset=args.reset,
         message=args.message,
