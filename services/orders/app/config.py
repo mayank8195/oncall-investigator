@@ -20,3 +20,6 @@ CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "60"))
 
 # How long to wait for Redis before treating the cache as unavailable, in seconds
 CACHE_TIMEOUT_SECONDS = float(os.environ.get("CACHE_TIMEOUT_SECONDS", "0.2"))
+
+# The shared secret for the internal settings API (app/internal.py). Empty: the API is closed
+INTERNAL_TOKEN = os.environ.get("INTERNAL_TOKEN", "")

@@ -11,6 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app import internal
 from app.cache import ProductCache, get_cache
 from app.db import get_session
 from app.models import Order, Product
@@ -20,6 +21,7 @@ from app.schemas import OrderIn, OrderOut, PayIn, ProductOut
 logger = logging.getLogger("orders")
 
 app = FastAPI(title="orders")
+app.include_router(internal.router)
 
 # The most orders returned for one customer in a single reply
 MAX_ORDERS_LISTED = 20

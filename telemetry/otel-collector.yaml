@@ -64,16 +64,17 @@ processors:
         # adds inside every request: web-server internals of a few
         # microseconds. FastAPI can leave them out only through code.
         - 'IsMatch(name, " http (send|receive)$")'
-        # Docker's health checks of payments, every 5 s. The Java agent has
-        # no setting to leave them out (the Python services do).
-        - 'IsMatch(attributes["url.path"], "^/actuator")'
+        # Docker's health checks of payments, every 5 s, and payments'
+        # internal settings API (PROJECT.md D49). The Java agent has no
+        # setting to leave them out (the Python services do).
+        - 'IsMatch(attributes["url.path"], "^/(actuator|internal/)")'
         # Database calls with an empty statement: the Postgres driver checking
         # that a connection is alive. Always the last step, never a parent.
         - 'attributes["db.statement"] == ""'
     metrics:
       datapoint:
-        # Health checks of payments, out of the request metrics too
-        - 'IsMatch(attributes["http.route"], "^/actuator")'
+        # The same two, out of the request metrics too
+        - 'IsMatch(attributes["http.route"], "^/(actuator|internal/)")'
 
   # Python's logging instrumentation adds the four otel* fields to every log
   # record so they can be printed on stdout (as trace_id and span_id). Sent
