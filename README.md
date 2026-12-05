@@ -38,7 +38,7 @@ load generator -> gateway -> orders -> payments -> Toxiproxy -> mock-bank
 | [`changefeed/`](changefeed) | The change feed: a deploy script and a Docker events watcher, both writing to one file of deploys and container restarts |
 | [`scripts/seed/`](scripts/seed) | Synthetic data: 200 products, a million orders, 200,000 charges |
 | [`loadgen/`](loadgen) | A k6 script that sends steady traffic |
-| [`NOTES.md`](NOTES.md) | Measurements and observations: memory under load, the fresh-clone check, what was found |
+| [`MEASUREMENTS.md`](MEASUREMENTS.md) | Measurements and observations: memory under load, the fresh-clone check, what was found |
 | [`docs/discovery.md`](docs/discovery.md) | The requirements: the problem, constraints, proposed approach, success metrics and risks |
 
 ## Run it
