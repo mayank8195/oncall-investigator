@@ -32,6 +32,10 @@ class ChargeServiceTest {
     @Mock
     private BankClient bank;
 
+    // A mock answers false to appliesTo: no order is in the instalment rollout
+    @Mock
+    private InstalmentOffer instalments;
+
     @InjectMocks
     private ChargeService service;
 

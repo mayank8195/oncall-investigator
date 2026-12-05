@@ -10,6 +10,19 @@ A fault module has:
   undo()                      turns it off; safe to run when it is already off
 """
 
-from faults.catalog import f07_slow_bank
+from faults.catalog import (
+    f05_bad_config,
+    f06_cache_unavailable,
+    f07_slow_bank,
+    f08_bug_after_deploy,
+)
 
-FAULTS = {fault.ID: fault for fault in (f07_slow_bank,)}
+FAULTS = {
+    fault.ID: fault
+    for fault in (
+        f05_bad_config,
+        f06_cache_unavailable,
+        f07_slow_bank,
+        f08_bug_after_deploy,
+    )
+}

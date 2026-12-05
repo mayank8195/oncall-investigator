@@ -7,10 +7,11 @@
 Run from the repository root, with the system up (make up) and under traffic
 (make load), since most faults only show under load.
 
-inject refuses to start unless the system is normal and no earlier incident is
-still open. It writes the incident to the ground truth first, then turns the
-fault on, keeps it on for --duration minutes, and resets. Ctrl-C or a stop
-signal (what a test harness sends) ends it early, also with a reset.
+inject refuses to start unless the system has been normal for 30 s and no
+earlier incident is still open. It writes the incident to the ground truth
+first, then turns the fault on, keeps it on for --duration minutes, and
+resets. Ctrl-C or a stop signal (what a test harness sends) ends it early,
+also with a reset.
 
 reset turns every fault off (each undo is safe when its fault is already off),
 closes any open incident in the ground truth, and waits until the system is
@@ -76,11 +77,13 @@ def inject(
         sys.exit(
             f"Incident {still_open[0]} is still open. Run `python3 -m faults reset` first."
         )
-    found = normal.problems()
-    if found:
+    # Normal for SETTLE_SECONDS, not just at this instant: a restart a few
+    # seconds ago has not reached the alerts yet (found with F06, 5 Dec 2026)
+    print("Checking the system is normal ...", flush=True)
+    if not normal.wait(timeout_seconds=120):
         sys.exit(
             "The system is not normal, so an incident now would not be clean:\n  "
-            + "\n  ".join(found)
+            + "\n  ".join(normal.problems() or ["it kept changing for 2 minutes"])
         )
     if normal.requests_per_second() == 0:
         print(

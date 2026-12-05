@@ -37,11 +37,16 @@ logging:
       console: logstash
 
 bank:
-  # The bank is reached through Toxiproxy, never directly
+  # In Compose the bank is reached through the proxy (BANK_URL), never directly
   base-url: ${BANK_URL:http://localhost:8666}
   connect-timeout-ms: 1000
   # Shorter than the limit orders gives payments, so payments answers first
   read-timeout-ms: ${BANK_READ_TIMEOUT_MS:3000}
+
+instalments:
+  # Share of orders (0 to 100, picked by order ID) shown the 3-month
+  # instalment offer (InstalmentOffer). 0: off
+  rollout-percent: ${INSTALMENT_OFFER_ROLLOUT_PERCENT:0}
 
 internal:
   # The shared secret for the internal settings API (InternalSettingsController).

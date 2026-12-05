@@ -21,10 +21,12 @@ public class ChargeService {
 
     private final ChargeRepository charges;
     private final BankClient bank;
+    private final InstalmentOffer instalments;
 
-    public ChargeService(ChargeRepository charges, BankClient bank) {
+    public ChargeService(ChargeRepository charges, BankClient bank, InstalmentOffer instalments) {
         this.charges = charges;
         this.bank = bank;
+        this.instalments = instalments;
     }
 
     /**
@@ -39,6 +41,12 @@ public class ChargeService {
         if (existing.isPresent()) {
             log.info("charge already exists: order_id={} request_id={}", request.orderId(), requestId);
             return existing.get();
+        }
+
+        if (instalments.appliesTo(request.orderId())) {
+            log.info("instalment offer: order_id={} months={} monthly_paise={} request_id={}",
+                    request.orderId(), InstalmentOffer.MONTHS,
+                    instalments.monthlyPaise(request.amountPaise()), requestId);
         }
 
         BankAuthorization authorization = bank.authorize(
