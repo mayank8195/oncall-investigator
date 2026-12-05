@@ -1,7 +1,8 @@
 # The whole system on one machine.
 # Use it through the Makefile: `make up`, `make down`, `make seed`, `make load`.
 #
-# Request flow:  gateway -> orders -> payments -> toxiproxy -> mock-bank
+# Request flow:  gateway -> orders -> payments -> proxy -> mock-bank
+#                orders -> proxy -> redis
 # Telemetry:     services -> otel-collector -> prometheus, loki, tempo -> grafana
 # Passwords here are for local development only.
 
@@ -75,16 +76,28 @@ services:
       retries: 10
     restart: unless-stopped
 
-  toxiproxy:
+  # Toxiproxy: every call to the bank, and orders' calls to Redis, pass
+  # through it, so the fault injector can slow or cut them (routes in
+  # toxiproxy.json). Its names are neutral on purpose: the service name and
+  # the hostnames below end up in container metrics and in trace attributes
+  # (server.address), and a tool's name there would point at where faults
+  # are injected (PROJECT.md T6)
+  proxy:
     image: ghcr.io/shopify/toxiproxy:2.12.0
     command: ["-host=0.0.0.0", "-config=/config/toxiproxy.json"]
     volumes:
       - ./toxiproxy.json:/config/toxiproxy.json:ro
+    networks:
+      default:
+        # The hostnames its callers use, one per route
+        aliases: [bank-api, cache]
     ports:
       # Toxiproxy's control API, for adding and removing faults
       - "127.0.0.1:8474:8474"
     depends_on:
       mock-bank:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: unless-stopped
 
@@ -105,8 +118,8 @@ services:
       DATABASE_URL: jdbc:postgresql://postgres:5432/payments
       DATABASE_USER: payments
       DATABASE_PASSWORD: payments
-      # The bank is always reached through Toxiproxy
-      BANK_URL: http://toxiproxy:8666
+      # The bank is always reached through the proxy
+      BANK_URL: http://bank-api:8666
       # Shared secret for the internal settings API, from compose/.env (make up)
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
     mem_limit: 768m
@@ -119,7 +132,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      toxiproxy:
+      proxy:
         condition: service_started
     restart: unless-stopped
 
@@ -149,7 +162,9 @@ services:
       <<: *otel-env
       OTEL_SERVICE_NAME: orders
       DATABASE_URL: postgresql+psycopg://orders:orders@postgres:5432/orders
-      REDIS_URL: redis://redis:6379/0
+      # Redis is reached through the proxy too; the Redis exporter goes
+      # straight to it, so Redis itself still looks healthy when this route is cut
+      REDIS_URL: redis://cache:6379/0
       PAYMENTS_URL: http://payments:8080
       # Shared secret for the internal settings API, from compose/.env (make up)
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
@@ -161,7 +176,7 @@ services:
     depends_on:
       orders-migrate:
         condition: service_completed_successfully
-      redis:
+      proxy:
         condition: service_started
       payments:
         condition: service_healthy

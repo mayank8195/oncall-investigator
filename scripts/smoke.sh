@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One request through every service: gateway -> orders -> payments -> toxiproxy -> mock-bank.
+# One request through every service: gateway -> orders -> payments -> proxy -> mock-bank.
 # Needs the system running (`make up`) and seeded (`make seed`).
 # Run with: make smoke
 

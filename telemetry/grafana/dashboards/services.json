@@ -436,7 +436,7 @@
       "id": 11,
       "type": "timeseries",
       "title": "Calls to other services: p95 duration",
-      "description": "Outgoing HTTP calls, by the address called (toxiproxy = the bank).",
+      "description": "Outgoing HTTP calls, by the address called (bank-api = the bank).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
