@@ -14,6 +14,8 @@ engine = create_engine(
     max_overflow=5,  # extra connections allowed under load
     pool_timeout=5,  # seconds a request waits for a free connection
     pool_pre_ping=True,  # test a connection before use, so a dead one is replaced
+    # Postgres cancels any statement that runs longer than this
+    connect_args={"options": f"-c statement_timeout={config.STATEMENT_TIMEOUT_MS}"},
 )
 
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)

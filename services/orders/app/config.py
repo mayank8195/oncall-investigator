@@ -18,6 +18,11 @@ PAYMENTS_TIMEOUT_SECONDS = float(os.environ.get("PAYMENTS_TIMEOUT_SECONDS", "4")
 # How long a cached product list stays valid, in seconds
 CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "60"))
 
+# The longest a single database statement may run, waits for locks included,
+# in milliseconds. Without a limit, a request stuck behind a lock keeps its
+# connection forever and the pool of 10 runs dry (PROJECT.md D58)
+STATEMENT_TIMEOUT_MS = int(os.environ.get("STATEMENT_TIMEOUT_MS", "2000"))
+
 # How long to wait for Redis before treating the cache as unavailable, in seconds.
 # 1 s, near common client defaults (Jedis 2 s); with 0.2 s, a Redis that stops
 # answering barely slowed anything, so fault F06 raised no alert (PROJECT.md D56)

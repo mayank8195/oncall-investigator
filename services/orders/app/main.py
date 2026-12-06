@@ -28,6 +28,14 @@ MAX_ORDERS_LISTED = 20
 
 # What an endpoint asks for, and the function FastAPI calls to supply it
 SessionDep = Annotated[Session, Depends(get_session)]
+
+# Every endpoint does its database work inside `with session.begin():`, which
+# commits (or rolls back on an error) at the end of the block and hands the
+# connection back to the pool before the endpoint returns. Without it, the
+# connection stayed checked out until FastAPI closed the session, after it had
+# checked the response on the same thread pool the requests queue for. In a
+# backlog every connection then sat idle for the whole queue, the pool of 10
+# ran dry, and orders kept failing long after the cause was gone (PROJECT.md D58)
 CacheDep = Annotated[ProductCache, Depends(get_cache)]
 PaymentsDep = Annotated[PaymentsClient, Depends(get_payments)]
 
@@ -42,7 +50,8 @@ def health() -> dict[str, str]:
 def ready(session: SessionDep) -> dict[str, str]:
     """Readiness: the database answers, so the service can do useful work."""
     try:
-        session.execute(text("SELECT 1"))
+        with session.begin():
+            session.execute(text("SELECT 1"))
     except SQLAlchemyError:
         raise HTTPException(status_code=503, detail="database unavailable") from None
     return {"status": "ready"}
@@ -55,50 +64,54 @@ def list_products(session: SessionDep, cache: CacheDep) -> list[ProductOut]:
     if cached is not None:
         return [ProductOut(**product) for product in cached]
 
-    rows = session.scalars(select(Product).order_by(Product.id)).all()
-    products = [ProductOut.model_validate(row) for row in rows]
+    with session.begin():
+        rows = session.scalars(select(Product).order_by(Product.id)).all()
+        products = [ProductOut.model_validate(row) for row in rows]
     cache.set_products([product.model_dump() for product in products])
     return products
 
 
 @app.post("/orders", status_code=201)
 def create_order(body: OrderIn, session: SessionDep) -> OrderOut:
-    product = session.get(Product, body.product_id)
-    if product is None:
-        raise HTTPException(status_code=404, detail="product not found")
+    with session.begin():
+        product = session.get(Product, body.product_id)
+        if product is None:
+            raise HTTPException(status_code=404, detail="product not found")
 
-    order = Order(
-        customer_email=body.customer_email,
-        merchant_id=product.merchant_id,
-        product_id=product.id,
-        quantity=body.quantity,
-        amount_paise=product.price_paise * body.quantity,
-        status="pending",
-    )
-    session.add(order)
-    session.commit()
-    session.refresh(order)
-    return OrderOut.model_validate(order)
+        order = Order(
+            customer_email=body.customer_email,
+            merchant_id=product.merchant_id,
+            product_id=product.id,
+            quantity=body.quantity,
+            amount_paise=product.price_paise * body.quantity,
+            status="pending",
+        )
+        session.add(order)
+        # Sends the INSERT now, which gives the order its ID and creation time
+        session.flush()
+        return OrderOut.model_validate(order)
 
 
 @app.get("/orders")
 def list_orders(customer_email: str, session: SessionDep) -> list[OrderOut]:
     """List one customer's most recent orders. Relies on the index on customer_email."""
-    rows = session.scalars(
-        select(Order)
-        .where(Order.customer_email == customer_email)
-        .order_by(Order.id.desc())
-        .limit(MAX_ORDERS_LISTED)
-    ).all()
-    return [OrderOut.model_validate(row) for row in rows]
+    with session.begin():
+        rows = session.scalars(
+            select(Order)
+            .where(Order.customer_email == customer_email)
+            .order_by(Order.id.desc())
+            .limit(MAX_ORDERS_LISTED)
+        ).all()
+        return [OrderOut.model_validate(row) for row in rows]
 
 
 @app.get("/orders/{order_id}")
 def get_order(order_id: int, session: SessionDep) -> OrderOut:
-    order = session.get(Order, order_id)
-    if order is None:
-        raise HTTPException(status_code=404, detail="order not found")
-    return OrderOut.model_validate(order)
+    with session.begin():
+        order = session.get(Order, order_id)
+        if order is None:
+            raise HTTPException(status_code=404, detail="order not found")
+        return OrderOut.model_validate(order)
 
 
 @app.post("/orders/{order_id}/pay")
@@ -110,16 +123,15 @@ def pay_order(
     x_request_id: Annotated[str, Header()] = "-",
 ) -> OrderOut:
     """Charge the order through payments, then record the outcome."""
-    order = session.get(Order, order_id)
-    if order is None:
-        raise HTTPException(status_code=404, detail="order not found")
-    if order.status == "paid":
-        raise HTTPException(status_code=409, detail="order is already paid")
-
-    # Copy what the call needs, then end the read transaction, so that no
-    # database connection is held while waiting on payments.
-    amount_paise, merchant_id = order.amount_paise, order.merchant_id
-    session.commit()
+    # Read what the call needs, and end the transaction, so that no database
+    # connection is held while waiting on payments
+    with session.begin():
+        order = session.get(Order, order_id)
+        if order is None:
+            raise HTTPException(status_code=404, detail="order not found")
+        if order.status == "paid":
+            raise HTTPException(status_code=409, detail="order is already paid")
+        amount_paise, merchant_id = order.amount_paise, order.merchant_id
 
     try:
         approved = payments.charge(
@@ -145,8 +157,8 @@ def pay_order(
         )
         raise HTTPException(status_code=502, detail="payments failed") from None
 
-    order = session.get(Order, order_id)
-    order.status = "paid" if approved else "payment_failed"
-    session.commit()
-    session.refresh(order)
-    return OrderOut.model_validate(order)
+    with session.begin():
+        order = session.get(Order, order_id)
+        order.status = "paid" if approved else "payment_failed"
+        session.flush()
+        return OrderOut.model_validate(order)
