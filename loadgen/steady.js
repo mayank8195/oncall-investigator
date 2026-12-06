@@ -11,8 +11,8 @@ const DURATION = __ENV.DURATION || '2m';
 
 const JSON_HEADERS = { headers: { 'Content-Type': 'application/json' } };
 
-// The seed data: customers user1..user100000 and products 1..200
-const CUSTOMERS = 100000;
+// The seed data: customers user1..user1000000 and products 1..200
+const CUSTOMERS = 1000000;
 const PRODUCTS = 200;
 
 export const options = {
