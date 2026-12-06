@@ -11,18 +11,22 @@ A fault module has:
 """
 
 from faults.catalog import (
+    f01_missing_index,
     f05_bad_config,
     f06_cache_unavailable,
     f07_slow_bank,
     f08_bug_after_deploy,
+    f10_lock_contention,
 )
 
 FAULTS = {
     fault.ID: fault
     for fault in (
+        f01_missing_index,
         f05_bad_config,
         f06_cache_unavailable,
         f07_slow_bank,
         f08_bug_after_deploy,
+        f10_lock_contention,
     )
 }

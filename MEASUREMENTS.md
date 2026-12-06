@@ -6,6 +6,50 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 6 Dec 2026: time to alert, F01 and F10; the data that F01 needed (Phase 3)
+
+**Why the data grew** (D57). With 1,000,000 orders (93 MB), the query behind
+"list a customer's orders" took 0.2 ms with its index and 29 ms without it
+(a parallel scan of a table held in memory). Dropping the index under load
+changed nothing, even with Postgres limited to 2 CPUs. Now: 8,000,000 orders
+(`orders` 1,059 MB with indexes), 6,399,056 matching charges (989 MB),
+Postgres limited to 2 CPUs. `make seed` takes 85 s.
+
+Same load as before; times from the injector printing "on", polled every 15 s.
+
+| Fault, severity, setting | First symptom alert | Pending | Firing | What it looked like |
+|---|---|---:|---:|---|
+| F01, index dropped | HighErrorRatio gateway and orders | 45 | 105 | Postgres at its CPU limit (ContainerCPUThrottled firing at 150 s); p95 3.8 s at 30 s, 9–10 s by 4 minutes; orders' errors 18–28% (statements cancelled at 2 s); gateway errors rose to 84–99% as orders fell behind; payments' p95 0.10 → 0.23 s (same database) |
+| F10 low, 32% of products locked | HighErrorRatio orders (gateway 135) | 60 | 120 | 7% of requests failed, p95 1.45 s; HighLatency fired at 180 s |
+| F10 high, 80% | HighErrorRatio gateway and orders | 45 | 105 | 20% failed, p95 2.1 s; HighLatency at 165 s |
+| F06 high (again, after the orders change below) | HighLatency gateway and orders | 45 | 165 | p95 2.27 s, as before; no errors |
+
+Every reset returned to normal by itself. Rebuilding the index took 23–25 s
+under load.
+
+**Clues measured.** F10: orders' error says `canceling statement due to
+statement timeout`, with `CONTEXT: while locking tuple ... in relation
+"products"` (Loki, `exception_message`); `pg_stat_activity_count` shows one
+`catalog-sync` session "idle in transaction"; row-share locks on `orders` peaked
+at 15. F01: 6,328 full scans of `orders` in the hour of the run
+(`pg_stat_user_tables_seq_scan`, visible since the exporter discovers every
+database).
+
+**Found: orders did not recover from a 60 s lock** (D58). Half the products
+locked for 60 s, before the fixes: within 45 s 97–100% of requests failed, and
+5 minutes after the lock was released orders still failed 70–95% (all 10
+connections "idle in transaction" about 20 s each; `QueuePool limit ... reached`
+1,269 times in 3 minutes). Only a restart helped. With a 2 s statement limit,
+the same lock gave about 10% errors and recovered in 30 s; that test passed
+with `scope="function"`, which turned out not to be the fix (F01 got orders
+stuck again). With every endpoint's transaction ended inside the endpoint,
+F01 and F10 both recover by themselves.
+
+**Found: `pkill -f` crashed Postgres.** F10's first undo ran
+`pkill -f 'sleep 43201'` in the database container. Run alone, that line made
+Postgres log "server process ... was terminated by signal 15" and restart every
+process, every time. Undo now stops one recorded process ID.
+
 ## 5 Dec 2026: time to alert, F05, F06, F08 (Phase 3)
 
 Same load (`make load`, 10 iterations a second). Times are seconds from the
