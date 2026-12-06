@@ -39,6 +39,10 @@ services:
       # SQL here runs once, when the data volume is first created
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
       - postgres-data:/var/lib/postgresql/data
+    # Two CPUs, like a small managed database instance. With the whole VM to
+    # itself, a full scan of 8 million orders was cheap enough to hide a
+    # missing index (PROJECT.md D57)
+    cpus: 2
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -337,6 +341,11 @@ services:
   # answering, Prometheus records up = 0 for it, so they need no health check.
   postgres-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    # Also connect to every other database on the server (orders, payments):
+    # per-table statistics, such as full scans of a table, exist only inside
+    # each table's own database. The flag is marked deprecated in favour of
+    # one scrape target per database, but still works in this version
+    command: ["--auto-discover-databases"]
     environment:
       # The monitoring login: can read statistics, not data (postgres/init/02-*)
       DATA_SOURCE_URI: postgres:5432/postgres?sslmode=disable
