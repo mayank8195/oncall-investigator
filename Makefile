@@ -39,8 +39,16 @@ ps: ## Show each container and its health
 logs: ## Follow the logs of every service
 	$(COMPOSE) logs --follow --tail 50
 
-seed: ## Load the synthetic data: 200 products, 1,000,000 orders, 200,000 charges
+seed: ## Load the synthetic data: 200 products, 8,000,000 orders, a charge per paid or failed order (a few minutes)
 	$(COMPOSE) exec -T postgres psql -q -v ON_ERROR_STOP=1 -U orders -d orders < scripts/seed/orders.sql > /dev/null
+	@# Charges are made from the orders that tried to pay, so the databases agree.
+	@# Neither login can read the other's database, so the rows are copied across.
+	$(COMPOSE) exec -T postgres psql -q -v ON_ERROR_STOP=1 -U payments -d payments \
+		-c "CREATE UNLOGGED TABLE IF NOT EXISTS seed_orders (order_id bigint, customer_email text, amount_paise bigint, merchant_id text, status text, created_at timestamptz)" \
+		-c "TRUNCATE seed_orders"
+	$(COMPOSE) exec -T postgres psql -q -v ON_ERROR_STOP=1 -U orders -d orders \
+		-c "\copy (SELECT id, customer_email, amount_paise, merchant_id, status, created_at FROM orders WHERE status <> 'pending') TO STDOUT" \
+	| $(COMPOSE) exec -T postgres psql -q -v ON_ERROR_STOP=1 -U payments -d payments -c "\copy seed_orders FROM STDIN"
 	$(COMPOSE) exec -T postgres psql -q -v ON_ERROR_STOP=1 -U payments -d payments < scripts/seed/payments.sql > /dev/null
 	$(COMPOSE) exec -T redis redis-cli DEL products:all > /dev/null
 	@echo "Seeded."
