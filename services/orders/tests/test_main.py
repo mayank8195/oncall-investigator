@@ -224,3 +224,34 @@ def test_payments_failure_becomes_502(client, payments):
     response = client.post(f"/orders/{order['id']}/pay", json=CARD)
 
     assert response.status_code == 502
+
+
+def test_no_endpoint_leaves_a_transaction_open(session_factory, cache, payments):
+    # An open transaction keeps its connection out of the pool until FastAPI
+    # closes the session, which in a backlog can take many seconds (D58)
+    left_open = []
+
+    def recording_session():
+        with session_factory() as session:
+            try:
+                yield session
+            finally:
+                # Runs once the endpoint has returned, or raised (the 404)
+                left_open.append(session.in_transaction())
+
+    app.dependency_overrides[get_session] = recording_session
+    app.dependency_overrides[get_cache] = lambda: cache
+    app.dependency_overrides[get_payments] = lambda: payments
+    try:
+        client = TestClient(app)
+        order = create_order(client)
+        client.get("/ready")
+        client.get("/products")
+        client.get("/orders", params={"customer_email": "asha@example.com"})
+        client.get(f"/orders/{order['id']}")
+        client.post(f"/orders/{order['id']}/pay", json=CARD)
+        client.get("/orders/999")  # 404 inside the transaction
+    finally:
+        app.dependency_overrides.clear()
+
+    assert left_open == [False] * 7
