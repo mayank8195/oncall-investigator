@@ -48,7 +48,7 @@ You need Docker (with Compose), [uv](https://docs.astral.sh/uv/) and `make`. Jav
 
 ```
 make up      # build and start everything, and wait until it is healthy
-make seed    # load the synthetic data (about ten seconds)
+make seed    # load the synthetic data (about a minute and a half)
 make smoke   # one order, created and paid, through every service
 make load    # two minutes of steady traffic
 make down    # stop
