@@ -15,7 +15,11 @@ import org.springframework.stereotype.Component;
 public class RuntimeSettings {
 
     /** Every setting and its default. */
-    static final Map<String, Object> DEFAULTS = Map.of();
+    static final Map<String, Object> DEFAULTS = Map.of(
+            // Share of charges, in percent, checked for an earlier charge by QuickChargeCheck
+            "quick_charge_check_percent", 0,
+            // Ranges in the card-range list that IssuerLookup builds; 0: no lookup
+            "issuer_lookup_ranges", 0);
 
     private final Map<String, Object> defaults;
     // Requests read while an operator writes, on different threads

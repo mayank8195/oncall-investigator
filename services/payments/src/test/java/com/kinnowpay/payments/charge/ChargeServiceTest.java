@@ -36,6 +36,14 @@ class ChargeServiceTest {
     @Mock
     private InstalmentOffer instalments;
 
+    // Likewise false: no order uses the quick charge check
+    @Mock
+    private QuickChargeCheck quickCheck;
+
+    // Likewise off: enabled() answers false
+    @Mock
+    private IssuerLookup issuers;
+
     @InjectMocks
     private ChargeService service;
 
@@ -87,5 +95,31 @@ class ChargeServiceTest {
         Charge charge = service.charge(REQUEST, "req-3");
 
         assertThat(charge).isSameAs(winner);
+    }
+
+    @Test
+    void theQuickCheckSkipsTheFullLookupWhenThereIsNoCharge() {
+        when(quickCheck.appliesTo(42L)).thenReturn(true);
+        when(quickCheck.exists(42L)).thenReturn(false);
+        when(bank.authorize(anyLong(), anyString(), anyString(), anyString()))
+                .thenReturn(new BankAuthorization(true, "BNK-4", null));
+        when(charges.save(any(Charge.class))).thenAnswer(call -> call.getArgument(0));
+
+        service.charge(REQUEST, "req-4");
+
+        verify(charges, never()).findByOrderId(anyLong());
+    }
+
+    @Test
+    void theQuickCheckStillReturnsAnEarlierCharge() {
+        Charge first = new Charge(42L, 99800L, "4111111111111111", "MRC000001", "approved", "BNK-1");
+        when(quickCheck.appliesTo(42L)).thenReturn(true);
+        when(quickCheck.exists(42L)).thenReturn(true);
+        when(charges.findByOrderId(42L)).thenReturn(Optional.of(first));
+
+        Charge charge = service.charge(REQUEST, "req-5");
+
+        assertThat(charge).isSameAs(first);
+        verify(bank, never()).authorize(anyLong(), anyString(), anyString(), anyString());
     }
 }
