@@ -436,7 +436,7 @@
       "id": 11,
       "type": "timeseries",
       "title": "Transactions per second",
-      "description": "orders rolls back about once per request: SQLAlchemy ends every session that has not just committed with ROLLBACK. That is normal here, not an error.",
+      "description": "Rollbacks are rare in normal running: every orders endpoint ends its own transaction with a commit. A steady rise means statements are failing (cancelled at the time limit, or erroring).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
