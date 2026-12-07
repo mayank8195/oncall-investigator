@@ -51,9 +51,7 @@ APP = "catalog-sync"  # how the job's session appears in Postgres
 # How long the stalled job would hold on by itself; reset ends it long before
 HOLD_SECONDS = 43200
 # Where the job's waiting process writes its process ID, so undo can stop
-# exactly that process. Never stop processes by matching their command line
-# here: `pkill -f` once hit a Postgres server process, and Postgres treats any
-# such kill as a crash and restarts every connection (found 6 Dec 2026)
+# exactly that process (postgres.stop_recorded)
 PID_FILE = "/tmp/catalog-sync.pid"
 
 
@@ -98,9 +96,5 @@ def undo() -> None:
         f" WHERE application_name = '{APP}'",
     )
     # psql is still waiting out its sleep in the container: stop that one
-    # process, if it is still there and still a sleep; then psql exits
-    postgres.shell(
-        f"if [ -f {PID_FILE} ]; then pid=$(cat {PID_FILE});"
-        ' [ "$(cat /proc/$pid/comm 2>/dev/null)" = sleep ] && kill "$pid";'
-        f" rm -f {PID_FILE}; fi; true"
-    )
+    # process; then psql exits
+    postgres.stop_recorded(PID_FILE, "sleep")
