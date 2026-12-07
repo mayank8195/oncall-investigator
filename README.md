@@ -2,7 +2,7 @@
 
 An AI agent that investigates production alerts and reports the likely root cause with its evidence, and a benchmark that measures how often the agent is right.
 
-> **Status: the system and its monitoring run; the fault injector is being built; the agent does not exist yet.** The services, database, cache and load generator are built, with metrics, logs, traces, dashboards, alerts and a change feed, and all start with one command. The fault injector has eight of its ten faults; the agent and the benchmark come after it. This page is updated as each part is added.
+> **Status: the system and its monitoring run; the fault injector is being built; the agent does not exist yet.** The services, database, cache and load generator are built, with metrics, logs, traces, dashboards, alerts and a change feed, and all start with one command. The fault injector has all ten of its faults; misleading signals, no-fault cases and the agent come next. This page is updated as each part is added.
 
 ## The problem
 
@@ -36,7 +36,7 @@ load generator -> gateway -> orders -> payments -> Toxiproxy -> mock-bank
 | [`compose/`](compose) | Docker Compose: the services, Postgres, Redis, Toxiproxy and the monitoring tools |
 | [`telemetry/`](telemetry) | Monitoring: an OpenTelemetry Collector forwarding to Prometheus (metrics), Loki (logs) and Tempo (traces), shown in Grafana. Every service sends traces, metrics and JSON logs, so one request can be followed from the gateway to the bank, and from a log line to its trace. Exporters add Postgres and Redis metrics; the Collector reads every container's CPU and memory. Three Grafana dashboards (services, resources, the JVM) and ten alert rules, sent through Alertmanager to a placeholder that the investigator will replace |
 | [`changefeed/`](changefeed) | The change feed: a deploy script and a Docker events watcher, both writing to one file of deploys and container restarts |
-| [`faults/`](faults) | The fault injector (in progress): turns a fault on for a while, records the true cause first in a file the agent can't reach, then turns it off and waits until every container is healthy and no alert is pending. Eight faults so far: a slow bank, an unreachable cache, a bad config deploy, a buggy release, a missing index, a stalled job holding locks, a memory leak and CPU saturation |
+| [`faults/`](faults) | The fault injector (in progress): turns a fault on for a while, records the true cause first in a file the agent can't reach, then turns it off and waits until every container is healthy and no alert is pending. Ten faults: a slow bank, an unreachable cache, a bad config deploy, a buggy release, a missing index, a stalled job holding locks, a memory leak, CPU saturation, a database connection leak and garbage-collection pressure |
 | [`scripts/seed/`](scripts/seed) | Synthetic data: 200 products, 8 million orders over a year, a charge for each order that tried to pay |
 | [`loadgen/`](loadgen) | A k6 script that sends steady traffic |
 | [`MEASUREMENTS.md`](MEASUREMENTS.md) | Measurements and observations: memory under load, the fresh-clone check, what was found |
