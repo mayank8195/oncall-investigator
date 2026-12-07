@@ -4,6 +4,7 @@ Run with: uv run --directory services/orders uvicorn app.main:app --port 8001
 """
 
 import logging
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -11,7 +12,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app import internal, ranking, sampling
+from app import internal, jobs, legacy, ranking, sampling
 from app.cache import ProductCache, get_cache
 from app.db import get_session
 from app.models import Order, Product
@@ -20,7 +21,15 @@ from app.schemas import OrderIn, OrderOut, PayIn, ProductOut
 
 logger = logging.getLogger("orders")
 
-app = FastAPI(title="orders")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Runs once when the server starts, before the first request."""
+    jobs.start()
+    yield
+
+
+app = FastAPI(title="orders", lifespan=lifespan)
 app.include_router(internal.router)
 
 # The most orders returned for one customer in a single reply
@@ -60,6 +69,7 @@ def ready(session: SessionDep) -> dict[str, str]:
 @app.get("/products")
 def list_products(session: SessionDep, cache: CacheDep) -> list[ProductOut]:
     """List every product, from the cache when possible and the database otherwise."""
+    legacy.touch()
     cached = cache.get_products()
     if cached is not None:
         products = [ProductOut(**product) for product in cached]
