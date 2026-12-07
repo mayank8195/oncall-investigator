@@ -22,11 +22,16 @@ public class ChargeService {
     private final ChargeRepository charges;
     private final BankClient bank;
     private final InstalmentOffer instalments;
+    private final QuickChargeCheck quickCheck;
+    private final IssuerLookup issuers;
 
-    public ChargeService(ChargeRepository charges, BankClient bank, InstalmentOffer instalments) {
+    public ChargeService(ChargeRepository charges, BankClient bank, InstalmentOffer instalments,
+            QuickChargeCheck quickCheck, IssuerLookup issuers) {
         this.charges = charges;
         this.bank = bank;
         this.instalments = instalments;
+        this.quickCheck = quickCheck;
+        this.issuers = issuers;
     }
 
     /**
@@ -37,7 +42,7 @@ public class ChargeService {
      * connection for as long as the bank takes to answer.
      */
     public Charge charge(ChargeRequest request, String requestId) {
-        Optional<Charge> existing = charges.findByOrderId(request.orderId());
+        Optional<Charge> existing = findExisting(request.orderId());
         if (existing.isPresent()) {
             log.info("charge already exists: order_id={} request_id={}", request.orderId(), requestId);
             return existing.get();
@@ -47,6 +52,12 @@ public class ChargeService {
             log.info("instalment offer: order_id={} months={} monthly_paise={} request_id={}",
                     request.orderId(), InstalmentOffer.MONTHS,
                     instalments.monthlyPaise(request.amountPaise()), requestId);
+        }
+
+        if (issuers.enabled()) {
+            IssuerLookup.CardDetails card = issuers.details(request.cardNumber());
+            log.debug("card: order_id={} issuer={} scheme={} country={} request_id={}",
+                    request.orderId(), card.issuer(), card.scheme(), card.country(), requestId);
         }
 
         BankAuthorization authorization = bank.authorize(
@@ -68,6 +79,14 @@ public class ChargeService {
         log.info("charge recorded: order_id={} status={} request_id={}",
                 charge.getOrderId(), charge.getStatus(), requestId);
         return charge;
+    }
+
+    private Optional<Charge> findExisting(long orderId) {
+        // The quick check answers "no charge yet" without JPA; only a "yes" needs the full row
+        if (quickCheck.appliesTo(orderId) && !quickCheck.exists(orderId)) {
+            return Optional.empty();
+        }
+        return charges.findByOrderId(orderId);
     }
 
     public Optional<Charge> find(long id) {
