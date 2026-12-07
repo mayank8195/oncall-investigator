@@ -8,14 +8,19 @@ A fault module has:
   choose(rng, severity)       picks this incident's settings; same seed, same settings
   apply(settings)             turns the fault on
   undo()                      turns it off; safe to run when it is already off
+  keep(settings)              optional: called every few seconds while the fault is
+                              on, to put it back if the service restarted (a
+                              restart resets runtime settings, a real bug doesn't go away)
 """
 
 from faults.catalog import (
     f01_missing_index,
+    f03_memory_leak,
     f05_bad_config,
     f06_cache_unavailable,
     f07_slow_bank,
     f08_bug_after_deploy,
+    f09_cpu_saturation,
     f10_lock_contention,
 )
 
@@ -23,10 +28,12 @@ FAULTS = {
     fault.ID: fault
     for fault in (
         f01_missing_index,
+        f03_memory_leak,
         f05_bad_config,
         f06_cache_unavailable,
         f07_slow_bank,
         f08_bug_after_deploy,
+        f09_cpu_saturation,
         f10_lock_contention,
     )
 }

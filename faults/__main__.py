@@ -28,6 +28,9 @@ import urllib.error
 from faults import ground_truth, normal
 from faults.catalog import FAULTS
 
+# How often a fault with keep() is checked while it is on
+KEEP_SECONDS = 5
+
 
 class Stopped(Exception):
     """A stop signal (SIGTERM), turned into an exception so the reset still runs."""
@@ -66,6 +69,19 @@ def reset(how: str, timeout_minutes: float) -> bool:
         return True
     print(f"Still not normal after {timeout_minutes:g} minutes.", file=sys.stderr)
     return False
+
+
+def hold(fault, settings: dict, seconds: float) -> None:
+    """Keep the fault on for this long. A fault with keep() is checked every
+    KEEP_SECONDS and put back if its service restarted in the meantime."""
+    deadline = time.monotonic() + seconds
+    while (left := deadline - time.monotonic()) > 0:
+        time.sleep(min(KEEP_SECONDS, left))
+        if hasattr(fault, "keep") and deadline - time.monotonic() > 0:
+            try:
+                fault.keep(settings)
+            except (OSError, RuntimeError):
+                pass  # the service is restarting: try again next time
 
 
 def inject(
@@ -115,7 +131,7 @@ def inject(
         print(
             f"It ends in {duration_minutes:g} minutes; Ctrl-C ends it now.", flush=True
         )
-        time.sleep(duration_minutes * 60)
+        hold(fault, settings, duration_minutes * 60)
     except KeyboardInterrupt:
         how = "interrupted"
     except Stopped:
