@@ -6,6 +6,44 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 7 Dec 2026: misleading signals R1–R4 and controls C1–C2 (Phase 3)
+
+Same load (`make load RATE=10`). Each signal run by itself as
+`python3 -m faults inject C1 --with Rn`, so nothing else is wrong. Numbers are
+one-minute averages from Prometheus every 15 s; "dep" is DeprecationWarning
+lines in orders' logs per 15 s. Baseline: orders CPU 0.12, gateway p95 0.07 s,
+Postgres CPU 0.03, no full-scan reads of `orders`, no alerts.
+
+| Run | What showed | Alerts | Latency, errors |
+|---|---|---|---|
+| R3, interval 210 s | Job ran 31.1 s each time; orders CPU 0.12 → 0.72, throttled in 57–60% of periods | ContainerCPUThrottled(orders) pending about 60 s per run (its `for` is 2 min); never fired | orders p95 0.06–0.08 s throughout |
+| R1, loud (every product list) | 82–101 dep lines per 15 s (about 6 a second); in Loki under `scope_name="py.warnings"`, level WARN, with trace IDs; 1,928 lines in 10 minutes | none | unchanged |
+| R4, interval 177 s | Report about 5 s (5.3 s cold, by hand); full-scan reads of `orders` 0 → 180,000–270,000 rows/s for the minute after each run; Postgres CPU 0.03 → 0.08–0.12; max transaction age rarely caught (a 15 s scrape, a 5 s query) | none | unchanged; nothing left running after reset |
+| R2, payments | Deploy 11.2 s (JVM start), change record with no setting changed | ContainerCPUThrottled(payments) pending (JVM start); never fired | orders 5xx 0.8–1.2% for about a minute |
+| R2, gateway; R2, orders | Deploy and restart only | none | nothing visible |
+| C2, cache, 515 ms for 20 s | gateway and orders p95 0.69 s for a minute | HighLatency gateway and orders pending about 45 s; never fired | no errors |
+| C2, bank, 2,082 ms for 20 s | payments p95 1.9–2.3 s for a minute; gateway p95 unchanged (too few pay requests in 20 s) | HighLatency payments pending about 60 s; never fired | no errors |
+| C1 alone, 1 minute | nothing | none | unchanged |
+
+Every run: back to normal at once after reset (30 s check), except where a
+pending alert first had to clear.
+
+**Found: nice does not protect the server under a CPU limit.** F09 low
+(10,384 iterations) with R1, R3 and R4. F09 alone at low keeps orders' CPU at
+its limit with p95 of 2–5 s and almost no errors. Here R3's job started about
+a minute after F09: the job's 31 s run took 63 s, so it got about half of the
+one CPU although it runs at nice 10. Nice only orders processes on one core;
+the VM has 10, so the job and the server ran side by side and both drew on the
+container's 1-CPU allowance. The backlog never drained after the job ended
+(F09 low leaves no spare CPU): orders p95 at the 10 s bucket top, gateway 5xx
+33% → 100% for over a minute, HighErrorRatio gateway firing at about 135 s
+after F09 turned on. The right answer stays orders, cpu_saturation.
+
+**Found: a lint comment in the logs.** R1's first version had
+`# noqa: DTZ003  the deprecated call is the point` on the deprecated line.
+Python prints the calling line under each warning, so every R1 line in Loki
+said the warning was deliberate. Moved the exception to `pyproject.toml`.
+
 ## 7 Dec 2026: time to alert, F02 and F04; payments' limits (Phase 3)
 
 Same load. Payments now has 1 CPU, G1 set explicitly, a heap of half its
