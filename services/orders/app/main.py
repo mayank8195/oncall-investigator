@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app import internal
+from app import internal, ranking, sampling
 from app.cache import ProductCache, get_cache
 from app.db import get_session
 from app.models import Order, Product
@@ -62,12 +62,14 @@ def list_products(session: SessionDep, cache: CacheDep) -> list[ProductOut]:
     """List every product, from the cache when possible and the database otherwise."""
     cached = cache.get_products()
     if cached is not None:
-        return [ProductOut(**product) for product in cached]
-
-    with session.begin():
-        rows = session.scalars(select(Product).order_by(Product.id)).all()
-        products = [ProductOut.model_validate(row) for row in rows]
-    cache.set_products([product.model_dump() for product in products])
+        products = [ProductOut(**product) for product in cached]
+    else:
+        with session.begin():
+            rows = session.scalars(select(Product).order_by(Product.id)).all()
+            products = [ProductOut.model_validate(row) for row in rows]
+        cache.set_products([product.model_dump() for product in products])
+    products = ranking.rank(products)
+    sampling.keep("/products", products)
     return products
 
 
@@ -102,7 +104,9 @@ def list_orders(customer_email: str, session: SessionDep) -> list[OrderOut]:
             .order_by(Order.id.desc())
             .limit(MAX_ORDERS_LISTED)
         ).all()
-        return [OrderOut.model_validate(row) for row in rows]
+        orders = [OrderOut.model_validate(row) for row in rows]
+    sampling.keep("/orders", orders)
+    return orders
 
 
 @app.get("/orders/{order_id}")
