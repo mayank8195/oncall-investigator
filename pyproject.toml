@@ -21,6 +21,12 @@ extend-select = [
 # Line length is the formatter's job
 ignore = ["E501"]
 
+[tool.ruff.lint.per-file-ignores]
+# The deprecated call is deliberate (misleading signal R1). Not a noqa comment
+# on its line: Python prints that line under every warning it logs, so the
+# comment would reach the logs
+"services/orders/app/legacy.py" = ["DTZ003"]
+
 [tool.uv.workspace]
 # Each member is a Python project with its own pyproject.toml; all share uv.lock
 members = [

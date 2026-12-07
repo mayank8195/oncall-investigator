@@ -24,6 +24,10 @@ DEFAULTS: dict[str, bool | int | float] = {
     "response_sample_rate": 0.0,
     # Iterations of the product list's popularity ranking (app/ranking.py)
     "ranking_iterations": 0,
+    # Share of product lists that take the old code path (app/legacy.py)
+    "legacy_path_rate": 0.0,
+    # Seconds between search index rebuilds; 0 never runs one (app/jobs.py)
+    "search_index_interval_seconds": 0,
 }
 current: dict[str, bool | int | float] = dict(DEFAULTS)
 

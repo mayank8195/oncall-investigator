@@ -286,3 +286,77 @@ def test_ranking_reorders_only_when_switched_on(client, session_factory, monkeyp
     internal.current["ranking_iterations"] = 50
     ranked = [p["id"] for p in client.get("/products").json()]
     assert sorted(ranked) == [1, 2]  # same products, possibly reordered
+
+
+def test_old_path_warns_only_on_its_share(client, monkeypatch):
+    import warnings
+
+    from app import internal
+
+    monkeypatch.setattr(internal, "current", dict(internal.DEFAULTS))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        client.get("/products")
+    assert not [w for w in caught if w.category is DeprecationWarning]  # off by default
+
+    internal.current["legacy_path_rate"] = 1.0
+    with pytest.warns(DeprecationWarning, match="utcnow"):
+        client.get("/products")
+
+
+def test_search_index_job_runs_without_telemetry_settings(monkeypatch):
+    from app import internal, jobs
+
+    started = []
+
+    class FinishedChild:
+        returncode = 0
+
+        def __init__(self, args, env):
+            started.append((args, env))
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(jobs.subprocess, "Popen", FinishedChild)
+    monkeypatch.setattr(internal, "current", dict(internal.DEFAULTS))
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "orders")
+    monkeypatch.setenv("PYTHONPATH", "/opentelemetry/auto_instrumentation")
+    jobs.run_search_index()
+
+    args, env = started[0]
+    assert args[1:] == ["-m", "app.search_index"]
+    assert env["OTEL_SDK_DISABLED"] == "true"
+    assert "OTEL_SERVICE_NAME" not in env and "PYTHONPATH" not in env
+
+
+def test_switching_the_job_off_stops_a_running_rebuild(monkeypatch):
+    from app import internal, jobs
+
+    class RunningChild:
+        returncode = None
+        terminated = False
+
+        def __init__(self, args, env):
+            RunningChild.instance = self
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self):
+            return -15
+
+    monkeypatch.setattr(jobs.subprocess, "Popen", RunningChild)
+    monkeypatch.setattr(jobs, "TICK_SECONDS", 0)
+    monkeypatch.setattr(internal, "current", dict(internal.DEFAULTS))  # interval 0: off
+    jobs.run_search_index()
+    assert RunningChild.instance.terminated
+
+
+def test_search_index_rebuild_indexes_every_document():
+    from app import search_index
+
+    assert search_index.rebuild(rounds=1) > 100
