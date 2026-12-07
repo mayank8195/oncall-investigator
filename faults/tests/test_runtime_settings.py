@@ -96,7 +96,7 @@ def test_a_leak_is_undone_by_a_restart_and_only_when_on(
     assert orders["restarts"] == 1
 
 
-def test_hold_calls_keep_while_the_fault_is_on(monkeypatch):
+def test_hold_calls_keep_on_everything_running(monkeypatch):
     calls = []
 
     class Fault:
@@ -106,6 +106,9 @@ def test_hold_calls_keep_while_the_fault_is_on(monkeypatch):
             if len(calls) == 1:
                 raise RuntimeError("restarting")  # ignored: tried again next time
 
+    class Signal:  # no keep(): skipped
+        pass
+
     monkeypatch.setattr(cli, "KEEP_SECONDS", 0.01)
-    cli.hold(Fault, {"x": 1}, seconds=0.05)
+    cli.hold([(Signal, {}), (Fault, {"x": 1})], seconds=0.05)
     assert len(calls) >= 3

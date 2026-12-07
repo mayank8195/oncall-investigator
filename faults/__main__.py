@@ -2,20 +2,29 @@
 
   python3 -m faults list
   python3 -m faults inject F07 --severity high --duration 5
+  python3 -m faults inject F01 --with R1,R2
+  python3 -m faults inject C1 --with R3
   python3 -m faults reset
 
 Run from the repository root, with the system up (make up) and under traffic
 (make load), since most faults only show under load.
 
-inject refuses to start unless the system has been normal for 30 s and no
-earlier incident is still open. It writes the incident to the ground truth
-first, then turns the fault on, keeps it on for --duration minutes, and
-resets. Ctrl-C or a stop signal (what a test harness sends) ends it early,
-also with a reset.
+inject runs one incident: a fault, or a control in its place (C1, C2), with
+any misleading signals (--with). It refuses to start unless the system has
+been normal for 30 s and no earlier incident is still open. It writes the
+incident to the ground truth first, then turns the signals on, waits a lead
+time, turns the fault on, keeps it on for --duration minutes, and resets.
+Ctrl-C or a stop signal (what a test harness sends) ends it early, also with
+a reset.
 
-reset turns every fault off (each undo is safe when its fault is already off),
-closes any open incident in the ground truth, and waits until the system is
-normal again: every container healthy and no alert pending or firing.
+The lead time: R2's deploy comes 3-10 minutes before the fault; the other
+signals start 1-3 minutes before it, so they are already there when the
+symptoms begin, as background noise is. Without signals, there is none.
+
+reset turns every fault, control and signal off (each undo is safe when it is
+already off), closes any open incident in the ground truth, and waits until
+the system is normal again: every container healthy and no alert pending or
+firing.
 """
 
 import argparse
@@ -26,10 +35,12 @@ import time
 import urllib.error
 
 from faults import ground_truth, normal
-from faults.catalog import FAULTS
+from faults.catalog import CONTROLS, FAULTS, SIGNALS
 
-# How often a fault with keep() is checked while it is on
+# How often a fault or signal with keep() is checked while it is on
 KEEP_SECONDS = 5
+# Seconds between the signals and the fault, when R2 (which has its own) is not on
+SIGNAL_LEAD_SECONDS = (60, 180)
 
 
 class Stopped(Exception):
@@ -40,30 +51,39 @@ def _raise_stopped(signum, frame):
     raise Stopped
 
 
-def list_faults() -> None:
+def list_all() -> None:
+    print("Faults:")
     for fault in FAULTS.values():
-        print(f"{fault.ID}  {fault.TITLE}  [{fault.OWNER}, {fault.FAILURE_MODE}]")
+        print(f"  {fault.ID}  {fault.TITLE}  [{fault.OWNER}, {fault.FAILURE_MODE}]")
+    print("Controls (in place of a fault):")
+    for control in CONTROLS.values():
+        print(
+            f"  {control.ID}  {control.TITLE}  [{', '.join(control.EXPECTED_STATUS)}]"
+        )
+    print("Misleading signals (--with):")
+    for item in SIGNALS.values():
+        print(f"  {item.ID}  {item.TITLE}")
 
 
 def reset(how: str, timeout_minutes: float) -> bool:
-    """Every fault off, open incidents closed, then wait for normal. True if normal in time."""
+    """Everything off, open incidents closed, then wait for normal. True if normal in time."""
     failures = []
-    for fault in FAULTS.values():
+    for item in [*SIGNALS.values(), *CONTROLS.values(), *FAULTS.values()]:
         try:
-            fault.undo()
+            item.undo()
         except (OSError, RuntimeError) as error:
-            failures.append(f"{fault.ID}: {error}")
+            failures.append(f"{item.ID}: {error}")
     if failures:
-        # A fault that may still be on must not be recorded as ended
+        # Something that may still be on must not be recorded as ended
         print(
-            "Could not turn every fault off:\n  " + "\n  ".join(failures),
+            "Could not turn everything off:\n  " + "\n  ".join(failures),
             file=sys.stderr,
         )
         return False
     for incident in ground_truth.open_incidents(ground_truth.read()):
         ground_truth.end(incident, how)
         print(f"Incident {incident} ended ({how}).")
-    print("Every fault is off. Waiting for the system to be normal ...", flush=True)
+    print("Everything is off. Waiting for the system to be normal ...", flush=True)
     if normal.wait(timeout_minutes * 60):
         print("Normal.")
         return True
@@ -71,23 +91,58 @@ def reset(how: str, timeout_minutes: float) -> bool:
     return False
 
 
-def hold(fault, settings: dict, seconds: float) -> None:
-    """Keep the fault on for this long. A fault with keep() is checked every
-    KEEP_SECONDS and put back if its service restarted in the meantime."""
+def hold(running: list[tuple], seconds: float) -> None:
+    """Keep what is on, a list of (module, settings), on for this long. Each
+    with keep() is checked every KEEP_SECONDS and put back if its service
+    restarted in the meantime."""
     deadline = time.monotonic() + seconds
     while (left := deadline - time.monotonic()) > 0:
         time.sleep(min(KEEP_SECONDS, left))
-        if hasattr(fault, "keep") and deadline - time.monotonic() > 0:
-            try:
-                fault.keep(settings)
-            except (OSError, RuntimeError):
-                pass  # the service is restarting: try again next time
+        if deadline - time.monotonic() <= 0:
+            break
+        for item, settings in running:
+            if hasattr(item, "keep"):
+                try:
+                    item.keep(settings)
+                except (OSError, RuntimeError):
+                    pass  # the service is restarting: try again next time
+
+
+def lead_seconds(rng: random.Random, signal_settings: dict) -> int:
+    """How long the signals run before the fault turns on."""
+    if "R2" in signal_settings:
+        return signal_settings["R2"]["lead_seconds"]
+    if signal_settings:
+        return rng.randint(*SIGNAL_LEAD_SECONDS)
+    return 0
+
+
+def describe(item, severity: str, settings: dict) -> dict:
+    """The incident's right answer, for the ground truth."""
+    if item.ID in CONTROLS:
+        return {
+            "control": item.ID,
+            "expected_status": list(item.EXPECTED_STATUS),
+            "trigger": item.TRIGGER,
+            "settings": settings,
+        }
+    return {
+        "fault": item.ID,
+        "owner": item.OWNER,
+        "failure_mode": item.FAILURE_MODE,
+        "severity": severity,
+        "settings": settings,
+    }
 
 
 def inject(
-    fault_id: str, severity: str, duration_minutes: float, seed: int | None
+    item_id: str,
+    severity: str,
+    duration_minutes: float,
+    seed: int | None,
+    signal_ids: list[str] = (),
 ) -> bool:
-    fault = FAULTS[fault_id]
+    item = FAULTS.get(item_id) or CONTROLS[item_id]
     still_open = ground_truth.open_incidents(ground_truth.read())
     if still_open:
         sys.exit(
@@ -106,40 +161,68 @@ def inject(
             "Warning: no traffic is reaching the gateway, so there will be little to see. Start it with `make load`."
         )
 
-    # The seed makes the incident repeatable: the same seed picks the same settings
+    # The seed makes the incident repeatable: the same seed picks the same
+    # settings, signals' settings and lead, drawn always in this order
     if seed is None:
         seed = random.SystemRandom().randrange(2**32)
-    settings = fault.choose(random.Random(seed), severity)
+    rng = random.Random(seed)
+    settings = item.choose(rng, severity)
+    signal_settings = {
+        signal_id: SIGNALS[signal_id].choose(rng, item)
+        for signal_id in sorted(signal_ids)
+    }
+    lead = lead_seconds(rng, signal_settings)
 
-    # Recorded before anything is broken, so even a crash leaves a record (D54)
+    # Recorded before anything is changed, so even a crash leaves a record (D54)
     incident = ground_truth.start(
         {
-            "fault": fault.ID,
-            "owner": fault.OWNER,
-            "failure_mode": fault.FAILURE_MODE,
-            "severity": severity,
-            "settings": settings,
+            **describe(item, severity, settings),
+            "signals": signal_settings,
+            "lead_seconds": lead,
             "duration_minutes": duration_minutes,
             "seed": seed,
         }
     )
     signal.signal(signal.SIGTERM, _raise_stopped)
-    how = "duration over"
+    how, running, current = "duration over", [], item
     try:
-        fault.apply(settings)
-        print(f"Incident {incident}: {fault.ID} on, {severity}, {settings}.")
+        for signal_id, values in signal_settings.items():
+            current = SIGNALS[signal_id]
+            current.apply(values)
+            running.append((current, values))
+            print(f"Incident {incident}: signal {signal_id} on, {values}.", flush=True)
+        if lead:
+            print(f"{item.ID} turns on in {lead} s.", flush=True)
+            hold(running, lead)
+        current = item
+        ground_truth.mark(incident, "on")
+        item.apply(settings)
+        running.append((item, settings))
+        strength = f" {severity}," if item.ID in FAULTS else ""
+        print(f"Incident {incident}: {item.ID} on,{strength} {settings}.")
         print(
             f"It ends in {duration_minutes:g} minutes; Ctrl-C ends it now.", flush=True
         )
-        hold(fault, settings, duration_minutes * 60)
+        hold(running, duration_minutes * 60)
     except KeyboardInterrupt:
         how = "interrupted"
     except Stopped:
         how = "stopped"
     except (OSError, RuntimeError) as error:
         how = "failed to apply"
-        print(f"Could not turn {fault.ID} on: {error}", file=sys.stderr)
+        print(f"Could not turn {current.ID} on: {error}", file=sys.stderr)
     return reset(how, timeout_minutes=10) and how != "failed to apply"
+
+
+def signal_list(text: str) -> list[str]:
+    """--with R1,R3 -> ["R1", "R3"]"""
+    ids = [part.strip().upper() for part in text.split(",") if part.strip()]
+    unknown = [signal_id for signal_id in ids if signal_id not in SIGNALS]
+    if unknown:
+        raise argparse.ArgumentTypeError(
+            f"unknown signal {', '.join(unknown)}; one of {', '.join(SIGNALS)}"
+        )
+    return ids
 
 
 def main() -> None:
@@ -148,16 +231,30 @@ def main() -> None:
         description="Break the system on purpose, and undo it.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("list", help="list the faults")
+    commands.add_parser("list", help="list the faults, controls and signals")
 
     inject_parser = commands.add_parser(
-        "inject", help="turn one fault on for a while, then reset"
+        "inject", help="turn one fault or control on for a while, then reset"
     )
     inject_parser.add_argument(
-        "fault", type=str.upper, choices=FAULTS, help="the fault's ID, e.g. F07"
+        "fault",
+        type=str.upper,
+        choices=[*FAULTS, *CONTROLS],
+        help="a fault's ID (F07) or a control's (C1)",
     )
     inject_parser.add_argument(
-        "--severity", choices=("low", "medium", "high"), default="medium"
+        "--severity",
+        choices=("low", "medium", "high"),
+        default="medium",
+        help="faults only",
+    )
+    inject_parser.add_argument(
+        "--with",
+        dest="signals",
+        type=signal_list,
+        default=[],
+        metavar="R1,R2,...",
+        help="misleading signals to run beside it",
     )
     inject_parser.add_argument(
         "--duration", type=float, default=10, metavar="MINUTES", help="default 10"
@@ -176,10 +273,12 @@ def main() -> None:
     args = parser.parse_args()
     try:
         if args.command == "list":
-            list_faults()
+            list_all()
             ok = True
         elif args.command == "inject":
-            ok = inject(args.fault, args.severity, args.duration, args.seed)
+            ok = inject(
+                args.fault, args.severity, args.duration, args.seed, args.signals
+            )
         else:
             ok = reset("reset", args.timeout)
     except urllib.error.URLError as error:

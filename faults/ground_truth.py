@@ -1,8 +1,9 @@
 """The ground truth: what was injected, with which settings, and when it started and ended.
 
 One JSON object per line in faults/data/ground-truth.jsonl, only ever appended to.
-An incident is one "inject" line and, once the fault is off, one "end" line with
-the same incident ID. The benchmark scores the agent's reports against this file;
+An incident is one "inject" line, one "on" line when its fault turns on (after
+the misleading signals' lead time, if any), and, once everything is off, one
+"end" line with the same incident ID. The benchmark scores the agent's reports against this file;
 the agent's tools have no way to read it (D54).
 """
 
@@ -45,6 +46,11 @@ def start(details: dict, path: Path = PATH) -> str:
     incident = uuid.uuid4().hex[:12]
     append({"time": now(), "event": "inject", "incident": incident, **details}, path)
     return incident
+
+
+def mark(incident: str, event: str, path: Path = PATH) -> None:
+    """Record a moment in an incident, such as "on": the fault turned on."""
+    append({"time": now(), "event": event, "incident": incident}, path)
 
 
 def end(incident: str, how: str, path: Path = PATH) -> None:
