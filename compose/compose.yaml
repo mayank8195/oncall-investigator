@@ -172,6 +172,17 @@ services:
       PAYMENTS_URL: http://payments:8080
       # Shared secret for the internal settings API, from compose/.env (make up)
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
+    # Limits like a small production container. Orders uses about 90 MB and a
+    # few percent of a CPU at the steady load. One CPU is also the most one
+    # Python process can use for Python code. Above the memory limit the kernel
+    # kills the process (an OOM kill) and Docker restarts it; above the CPU
+    # limit it is held back (throttled). Faults F03 and F09 push into these.
+    # memswap_limit the same as mem_limit means no swap: otherwise Docker
+    # lets a container swap as much again, and a leak swaps quietly instead
+    # of being killed (measured: it sat at the limit for minutes)
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 1
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/ready', timeout=2)"]
       interval: 5s
