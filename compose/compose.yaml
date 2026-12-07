@@ -126,7 +126,12 @@ services:
       BANK_URL: http://bank-api:8666
       # Shared secret for the internal settings API, from compose/.env (make up)
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
+    # Like a small production container. The JVM sizes itself from these: the
+    # heap is half the memory (Dockerfile), and with one CPU the collector has
+    # one thread, so its work competes with requests. With no CPU limit the
+    # JVM saw all the machine's cores and fault F04 barely showed (D62)
     mem_limit: 768m
+    cpus: 1
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health/readiness"]
       interval: 5s

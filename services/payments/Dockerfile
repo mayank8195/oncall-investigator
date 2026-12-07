@@ -56,5 +56,14 @@ USER app
 
 EXPOSE 8080
 # -javaagent:        load the agent before the app; its settings come from OTEL_* variables
-# MaxRAMPercentage:  let the heap use up to 60% of the container's memory limit
-ENTRYPOINT ["java", "-javaagent:opentelemetry-javaagent.jar", "-XX:MaxRAMPercentage=60", "-jar", "app.jar"]
+# MaxRAMPercentage:  let the heap use up to 50% of the container's memory limit.
+#                    The rest is for the JVM's own memory (classes, threads, the
+#                    agent, the collector's bookkeeping): at 60%, under heavy
+#                    collection, the container came within 3 MB of its limit (D62)
+# UseG1GC:           the G1 garbage collector, as most servers run (D51). Left to
+#                    itself the JVM picks Serial here, only because the container
+#                    is smaller than its idea of a server
+# ExitOnOutOfMemoryError: when the heap runs out, exit, so Docker restarts the
+#                    service. Without it the JVM kept running with some of its
+#                    threads dead, and stopped answering requests (D62)
+ENTRYPOINT ["java", "-javaagent:opentelemetry-javaagent.jar", "-XX:MaxRAMPercentage=50", "-XX:+UseG1GC", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
