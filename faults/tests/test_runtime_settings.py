@@ -1,4 +1,4 @@
-"""Faults that work through a service's runtime settings (F03, F09): putting
+"""Faults that work through a service's runtime settings (F02, F03, F09): putting
 them back after a restart, and turning them off when the service can't answer.
 Docker is replaced by fakes."""
 
@@ -11,7 +11,8 @@ from faults.catalog import FAULTS
 
 @pytest.fixture
 def orders(monkeypatch):
-    """A fake orders: its live settings, whether it runs, and what was done to it."""
+    """A fake orders: its live settings, whether it runs, and what was done to it.
+    It answers for any service, so it stands in for payments too (F02)."""
     state = {"settings": {"response_sample_rate": 0.0, "ranking_iterations": 0}}
     state.update(running=True, stuck=False, changes=[], restarts=0)
 
@@ -74,13 +75,22 @@ def test_a_service_still_starting_gets_more_tries_not_a_restart(orders, monkeypa
     assert orders["restarts"] == 0
 
 
-def test_the_leak_is_undone_by_a_restart_and_only_when_on(orders):
-    fault = FAULTS["F03"]
+@pytest.mark.parametrize(
+    "fault_id, settings, setting, live",
+    [
+        ("F03", {"sample_percent": 85}, "response_sample_rate", 0.85),
+        ("F02", {"percent": 8}, "quick_charge_check_percent", 8),
+    ],
+)
+def test_a_leak_is_undone_by_a_restart_and_only_when_on(
+    orders, fault_id, settings, setting, live
+):
+    fault = FAULTS[fault_id]
     fault.undo()
-    assert orders["restarts"] == 0  # sampling off: nothing to free
+    assert orders["restarts"] == 0  # off: nothing to free
 
-    fault.apply({"sample_percent": 85})
-    assert orders["settings"]["response_sample_rate"] == 0.85
+    fault.apply(settings)
+    assert orders["settings"][setting] == live
     fault.undo()
     fault.undo()
     assert orders["restarts"] == 1

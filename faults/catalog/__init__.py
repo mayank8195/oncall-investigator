@@ -15,7 +15,9 @@ A fault module has:
 
 from faults.catalog import (
     f01_missing_index,
+    f02_connection_leak,
     f03_memory_leak,
+    f04_gc_pressure,
     f05_bad_config,
     f06_cache_unavailable,
     f07_slow_bank,
@@ -28,7 +30,9 @@ FAULTS = {
     fault.ID: fault
     for fault in (
         f01_missing_index,
+        f02_connection_leak,
         f03_memory_leak,
+        f04_gc_pressure,
         f05_bad_config,
         f06_cache_unavailable,
         f07_slow_bank,

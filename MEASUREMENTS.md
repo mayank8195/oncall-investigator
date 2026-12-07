@@ -6,6 +6,53 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 7 Dec 2026: time to alert, F02 and F04; payments' limits (Phase 3)
+
+Same load. Payments now has 1 CPU, G1 set explicitly, a heap of half its
+768 MB (403 MB) and `-XX:+ExitOnOutOfMemoryError` (D62). At the steady load it
+uses about 0.03 of its CPU, 60 MB of heap after a collection, p95 0.1 s.
+
+| Fault, severity, setting | First symptom alert | Pending | Firing | What it looked like |
+|---|---|---:|---:|---|
+| F02 low (by hand), 8% of charges | HighErrorRatio gateway and payments | 120 | 180 | Pool 4, 6, 8, 10 of 10 used over 105 s, then every charge waited 3 s and failed; payments unhealthy (its readiness check needs a connection) |
+| F02 medium, 13% | HighErrorRatio gateway, orders, payments | 90 | 163 | Pool empty at about 88 s; "Connection is not available, request timed out after 3002ms (total=10, active=10, idle=0, waiting=0)" |
+| F04 low, 1,312,934 ranges | HighLatency payments | 30 | 133 | GC 14–18 times a second, 35–46% of the time; payments p95 0.7–1.7 s; CPU 0.5 of 1; no errors |
+| F04 high, 1,960,936 ranges | HighLatency payments | 15 | 210 | Heap ran out 4 times in 4 minutes (exit code 3, "Terminating due to java.lang.OutOfMemoryError: Java heap space"); gateway errors up to 6% during restarts |
+
+Resets: F02 restarts payments (only a new process gets the leaked
+connections back); F04 turns the lookup off and the heap recovers by itself.
+Back to normal after F04 low in 90 s, after F04 high in 5 min 20 s
+(ContainerRestarted looks back 5 minutes).
+
+**How F04 was found (D62).** Every run on G1, numbers are payments' p95 and
+GC's share of the time:
+
+| Setup | GC share | p95 | Result |
+|---|---:|---:|---|
+| No CPU limit (10 cores), 1M-range table rebuilt every 1 s in the background | 2% | 0.10 s | nothing visible |
+| 1 CPU, 2M table rebuilt back to back in the background | 31% | 0.2–0.36 s | no alert; pauses up to 0.59 s |
+| 1 CPU, 2.4M table every 1 s | — | — | heap ran out; Tomcat's threads died and payments stopped answering while still "up" |
+| 1 CPU, one 3M list per charge | 24% | 0.49 s | just under the alert |
+| 1 CPU, one 4M list per charge | 29% | 0.6–1.3 s | HighLatency at 150 s, then the heap ran out at 210 s |
+| Serial GC, one 3M list per charge | 8% | 0.24 s | Serial collected faster than G1 here |
+| 1 CPU, fixed 3.4M table plus a copy per charge | 12% | 0.46 s | container at 802 of 805 MB (heap 60%) |
+| 1 CPU, heap 50%, three 1.5M lists per charge | 35–46% | 0.7–2 s | stable; HighLatency at 135 s |
+
+Payments gets about 1.2 charges a second, so GC slows them only when a lot of
+data is alive at each collection. When one charge holds a big list, slower
+charges overlap, hold more, and run the heap out: three smaller lists keep the
+same work with a third of the memory.
+
+**Found: a restart can delay the page.** In F04 high, each restart dropped
+payments' latency series, so HighLatency's 2 minutes started over; the first
+alert came later than at low severity.
+
+**Found: after a restart, the old JVM's numbers linger.** Metrics pushed over
+OTLP get no staleness marker, so the dead instance's last values (10 pool
+connections used, 7 waiting) stayed in Prometheus about 5 minutes:
+ConnectionPoolWaiting kept firing after payments had a fresh pool, and
+`sum()` over the heap counted both instances.
+
 ## 7 Dec 2026: time to alert, F03 and F09; orders' limits (Phase 3)
 
 Same load. Orders now has 256 MB of memory, no swap, and 1 CPU; it uses about
