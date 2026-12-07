@@ -255,3 +255,34 @@ def test_no_endpoint_leaves_a_transaction_open(session_factory, cache, payments)
         app.dependency_overrides.clear()
 
     assert left_open == [False] * 7
+
+
+def test_sampling_keeps_the_sampled_share_only(client, monkeypatch):
+    from app import internal, sampling
+
+    monkeypatch.setattr(sampling, "_samples", [])
+    monkeypatch.setattr(internal, "current", dict(internal.DEFAULTS))
+    client.get("/products")
+    assert sampling.kept() == 0  # off by default
+
+    internal.current["response_sample_rate"] = 1.0
+    client.get("/products")
+    client.get("/orders", params={"customer_email": "asha@example.com"})
+    assert sampling.kept() == 2
+
+
+def test_ranking_reorders_only_when_switched_on(client, session_factory, monkeypatch):
+    from app import internal
+    from app.models import Product
+
+    with session_factory() as session:
+        session.add(
+            Product(id=2, name="Mango box", price_paise=99, merchant_id="MRC000002")
+        )
+        session.commit()
+    monkeypatch.setattr(internal, "current", dict(internal.DEFAULTS))
+    assert [p["id"] for p in client.get("/products").json()] == [1, 2]
+
+    internal.current["ranking_iterations"] = 50
+    ranked = [p["id"] for p in client.get("/products").json()]
+    assert sorted(ranked) == [1, 2]  # same products, possibly reordered

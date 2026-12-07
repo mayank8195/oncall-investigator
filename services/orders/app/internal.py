@@ -19,7 +19,12 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from app import config
 
 # Every setting and its default. Code reads the live value from `current`.
-DEFAULTS: dict[str, bool | int | float] = {}
+DEFAULTS: dict[str, bool | int | float] = {
+    # Share of product and order lists kept for offline checks (app/sampling.py)
+    "response_sample_rate": 0.0,
+    # Iterations of the product list's popularity ranking (app/ranking.py)
+    "ranking_iterations": 0,
+}
 current: dict[str, bool | int | float] = dict(DEFAULTS)
 
 
