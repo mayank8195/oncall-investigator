@@ -6,6 +6,46 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 7 Dec 2026: time to alert, F03 and F09; orders' limits (Phase 3)
+
+Same load. Orders now has 256 MB of memory, no swap, and 1 CPU; it uses about
+85 MB and 0.1 of a CPU at the steady load (Postgres: 0.02; gateway: 0.04).
+
+| Fault, severity, setting | First symptom alert | Pending | Firing | What it looked like |
+|---|---|---:|---:|---|
+| F03 medium, 89% of lists sampled | HighErrorRatio gateway (HighLatency orders at 300) | 225 | 285 | Memory 85 → 217 MB and orders' CPU 0.08 → 1.0 together over 4.5 minutes; p95 0.07 → 10 s; gateway errors to 100%; killed at about 290 s (exit 137), memory and latency dropped, and the climb repeated (second peak 227 MB at 570 s) |
+| F09 low, 10,786 iterations | HighLatency orders | 60 | 180 | CPU at the 1-CPU limit, p95 2–5 s, errors at most 0.5% |
+| F09 high, 14,161 iterations | HighErrorRatio gateway | 60 | 120 | CPU at the limit, every gateway request failing within 2 minutes |
+
+**Why F03 needed D60.** A leak alone (every list kept, 25 MB a minute) never
+paged anyone: with 140 MB as the limit, the OOM kill came at 126 MB, Docker
+restarted orders in 0.1 s, gateway errors peaked at 1.9%, and only the
+ContainerRestarted warning fired. Before that, with Docker's default swap
+(as much again as the memory limit), the leak sat at 240–256 MB for 4 minutes
+without being killed. Now each list request also fingerprints the whole
+buffer, so latency climbs with memory.
+
+**The OOM kill at 290 s** ended with exit code 137 (SIGKILL) and no shutdown
+message, at about 220 MB and climbing about 1 MB a second at the last
+sample, but Docker reported no `oom` event this time (it did in the 140 MB
+test), and the kernel's counters had reset with the restart. Most likely an
+OOM kill; not confirmed.
+
+**F09's step.** At 8,072 iterations orders' CPU was 68% busy and p95 0.23 s
+(no alert); at 10,786 it sat at the limit with p95 2–5 s; at 15,000 (first
+calibration) and 14,161 it collapsed into errors. The ranking costs 12 µs per
+iteration in the container (9 µs on the Mac).
+
+**Found: the off switch was stuck behind the load.** Turning F09 off through
+orders' settings API timed out (10 s): the API runs in the same saturated
+process. Undo now tries three times, then restarts orders. Right after a
+restart the API refuses connections while orders starts; one try only had
+caused a second, needless restart.
+
+**Found: since D58, orders barely rolls back.** Rollbacks fell from about 10 a
+second to 0.01, with about 26 commits a second; the dashboard's note said the
+opposite and was rewritten.
+
 ## 6 Dec 2026: time to alert, F01 and F10; the data that F01 needed (Phase 3)
 
 **Why the data grew** (D57). With 1,000,000 orders (93 MB), the query behind

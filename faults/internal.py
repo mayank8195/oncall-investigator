@@ -9,6 +9,7 @@ the real permission here, as `kubectl exec` would be on Kubernetes.
 
 import json
 import subprocess
+import time
 
 from changefeed.deploy import COMPOSE
 
@@ -83,3 +84,61 @@ def change(service: str, values: dict) -> dict:
 def reset(service: str) -> dict:
     """Every setting back to its default; safe to repeat."""
     return _call(service, "DELETE")
+
+
+def running(service: str) -> bool:
+    """Whether the service's container is running right now."""
+    result = subprocess.run(
+        [*COMPOSE, "ps", "--format", "{{.State}}", service],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    return result.stdout.strip() == "running"
+
+
+def ensure(service: str, values: dict) -> None:
+    """Make these settings live, changing them only if they differ. After a
+    restart the service is back at its defaults; this puts them back."""
+    live = read(service)
+    if any(live.get(name) != value for name, value in values.items()):
+        change(service, values)
+
+
+def restart(service: str) -> None:
+    """Restart the service's container: a new process, with every runtime
+    setting back at its default."""
+    subprocess.run(
+        [*COMPOSE, "restart", service], capture_output=True, check=True, timeout=120
+    )
+
+
+# Tries, and the wait between them, before a service counts as not answering
+TRIES, WAIT_SECONDS = 3, 5
+
+
+def answer(service: str, call, *args):
+    """Call the service's settings API, trying again while it doesn't answer
+    (just restarted and still starting, say). Raises after TRIES tries."""
+    for attempt in range(1, TRIES + 1):
+        try:
+            return call(service, *args)
+        except RuntimeError:
+            if attempt == TRIES:
+                raise
+            time.sleep(WAIT_SECONDS)
+
+
+def put_back(service: str, values: dict) -> None:
+    """Set these settings back to the given defaults. A container that isn't
+    running has its defaults already (settings live only in memory), so that
+    counts as done. If the service still can't answer after TRIES tries, the
+    API being stuck behind the very load the fault caused (seen with F09: the
+    change timed out), it is restarted, which puts every setting back too."""
+    if not running(service):
+        return
+    try:
+        answer(service, change, values)
+    except RuntimeError:
+        restart(service)
