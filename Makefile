@@ -56,7 +56,7 @@ seed: ## Load the synthetic data: 200 products, 8,000,000 orders, a charge per p
 load: ## Send steady traffic (override with RATE=20 DURATION=10m)
 	$(COMPOSE) --profile load run --rm loadgen
 
-faults: ## List the faults; inject and reset with python3 -m faults (see --help)
+faults: ## List the faults, controls and signals; inject and reset with python3 -m faults (see --help)
 	python3 -m faults list
 
 changes: ## Follow the change feed: deploys and container starts, exits, OOM kills
