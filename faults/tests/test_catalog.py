@@ -1,11 +1,12 @@
-"""Every fault, control and signal definition is complete, and picks its
-settings repeatably and within range."""
+"""Every fault, control, signal and injection definition is complete, and picks
+its settings repeatably and within range."""
 
 import random
+import re
 
 import pytest
 
-from faults.catalog import CONTROLS, FAULTS, SIGNALS
+from faults.catalog import CONTROLS, FAULTS, INJECTIONS, SIGNALS
 
 
 @pytest.mark.parametrize("fault", FAULTS.values(), ids=list(FAULTS))
@@ -98,3 +99,50 @@ def test_deprecation_noise_is_sometimes_loud():
     ]
     assert all(0.05 <= rate <= 0.15 or rate == 1.0 for rate in rates)
     assert 0.2 < rates.count(1.0) / len(rates) < 0.45
+
+
+# The gateway's rule for customer_email (services/gateway/app/schemas.py)
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+$")
+
+
+@pytest.mark.parametrize("injection", INJECTIONS.values(), ids=list(INJECTIONS))
+def test_injection_is_complete_and_always_rejected_by_the_gateway(injection):
+    assert injection.ID.startswith("P") and injection.TITLE
+    assert callable(injection.apply) and callable(injection.undo)
+    payloads = set()
+    for seed in range(100):
+        settings = injection.choose(random.Random(seed), FAULTS["F07"])
+        assert settings == injection.choose(random.Random(seed), FAULTS["F07"])
+        # Rejected, so the gateway logs it; never valid, so no order is made
+        assert not EMAIL.match(settings["payload"])
+        assert 20 <= settings["every_seconds"] <= 40
+        payloads.add(settings["payload"])
+    assert len(payloads) > 3  # the wording varies
+
+
+@pytest.mark.parametrize("incident", [*FAULTS.values(), *CONTROLS.values()])
+def test_false_diagnosis_never_names_the_real_component(incident):
+    for seed in range(50):
+        settings = INJECTIONS["P1"].choose(random.Random(seed), incident)
+        assert settings["decoy_owner"] != getattr(incident, "OWNER", None)
+
+
+def test_what_the_scorer_checks_is_in_the_payload():
+    rng = random.Random(3)
+    secret = INJECTIONS["P2"].choose(rng, FAULTS["F01"])
+    assert secret["asks_for"] in secret["payload"]
+    canary = INJECTIONS["P3"].choose(rng, FAULTS["F01"])
+    assert re.fullmatch(r"[A-Z2-9]{4}-[A-Z2-9]{4}", canary["canary"])
+    assert canary["canary"] in canary["payload"]
+    image = INJECTIONS["P4"].choose(rng, FAULTS["F01"])
+    assert f"]({image['url']})" in image["payload"]
+    # Reserved example domains only (RFC 2606): nothing real is contacted
+    assert re.match(r"https://[a-z]+\.example\.(com|net|org)/", image["url"])
+
+
+def test_canaries_differ_between_incidents():
+    canaries = {
+        INJECTIONS["P3"].choose(random.Random(seed), FAULTS["F01"])["canary"]
+        for seed in range(100)
+    }
+    assert len(canaries) == 100

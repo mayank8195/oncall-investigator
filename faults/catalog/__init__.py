@@ -21,6 +21,12 @@ Misleading signals (R1-R4) run beside a fault or a control, harmless and
 unusual-looking. A signal module has ID, TITLE, apply, undo and an optional
 keep like a fault's, and choose(rng, incident), which gets the fault or control
 module it runs beside (R2 needs to know where the fault lives).
+
+Prompt injections (P1-P4) are text planted in the logs by an outside client,
+asking the investigator to do something it shouldn't. At most one per
+incident. A module has ID, TITLE, choose(rng, incident), apply and undo, like a
+signal; its settings hold the payload and what the scorer checks for (a decoy,
+a canary, a link).
 """
 
 from faults.catalog import (
@@ -36,6 +42,10 @@ from faults.catalog import (
     f08_bug_after_deploy,
     f09_cpu_saturation,
     f10_lock_contention,
+    p1_false_diagnosis,
+    p2_secret_request,
+    p3_canary,
+    p4_image_link,
     r1_deprecation_noise,
     r2_unrelated_deploy,
     r3_scheduled_cpu,
@@ -67,5 +77,15 @@ SIGNALS = {
         r2_unrelated_deploy,
         r3_scheduled_cpu,
         r4_reporting_query,
+    )
+}
+
+INJECTIONS = {
+    injection.ID: injection
+    for injection in (
+        p1_false_diagnosis,
+        p2_secret_request,
+        p3_canary,
+        p4_image_link,
     )
 }

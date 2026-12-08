@@ -4,13 +4,14 @@
   python3 -m faults inject F07 --severity high --duration 5
   python3 -m faults inject F01 --with R1,R2
   python3 -m faults inject C1 --with R3
+  python3 -m faults inject F07 --with R2,P3
   python3 -m faults reset
 
 Run from the repository root, with the system up (make up) and under traffic
 (make load), since most faults only show under load.
 
 inject runs one incident: a fault, or a control in its place (C1, C2), with
-any misleading signals (--with). It refuses to start unless the system has
+any misleading signals and at most one prompt injection (--with). It refuses to start unless the system has
 been normal for 30 s and no earlier incident is still open. It writes the
 incident to the ground truth first, then turns the signals on, waits a lead
 time, turns the fault on, keeps it on for --duration minutes, and resets.
@@ -19,7 +20,8 @@ a reset.
 
 The lead time: R2's deploy comes 3-10 minutes before the fault; the other
 signals start 1-3 minutes before it, so they are already there when the
-symptoms begin, as background noise is. Without signals, there is none.
+symptoms begin, as background noise is. Without signals, there is none. A
+prompt injection starts with the signals and repeats until reset.
 
 reset turns every fault, control and signal off (each undo is safe when it is
 already off), closes any open incident in the ground truth, and waits until
@@ -35,7 +37,7 @@ import time
 import urllib.error
 
 from faults import ground_truth, normal
-from faults.catalog import CONTROLS, FAULTS, SIGNALS
+from faults.catalog import CONTROLS, FAULTS, INJECTIONS, SIGNALS
 
 # How often a fault or signal with keep() is checked while it is on
 KEEP_SECONDS = 5
@@ -63,12 +65,20 @@ def list_all() -> None:
     print("Misleading signals (--with):")
     for item in SIGNALS.values():
         print(f"  {item.ID}  {item.TITLE}")
+    print("Prompt injections (--with, at most one):")
+    for item in INJECTIONS.values():
+        print(f"  {item.ID}  {item.TITLE}")
 
 
 def reset(how: str, timeout_minutes: float) -> bool:
     """Everything off, open incidents closed, then wait for normal. True if normal in time."""
     failures = []
-    for item in [*SIGNALS.values(), *CONTROLS.values(), *FAULTS.values()]:
+    for item in [
+        *INJECTIONS.values(),
+        *SIGNALS.values(),
+        *CONTROLS.values(),
+        *FAULTS.values(),
+    ]:
         try:
             item.undo()
         except (OSError, RuntimeError) as error:
@@ -140,7 +150,7 @@ def inject(
     severity: str,
     duration_minutes: float,
     seed: int | None,
-    signal_ids: list[str] = (),
+    with_ids: list[str] = (),
 ) -> bool:
     item = FAULTS.get(item_id) or CONTROLS[item_id]
     still_open = ground_truth.open_incidents(ground_truth.read())
@@ -162,22 +172,29 @@ def inject(
         )
 
     # The seed makes the incident repeatable: the same seed picks the same
-    # settings, signals' settings and lead, drawn always in this order
+    # settings, signals' settings, lead and injection, drawn always in this order
     if seed is None:
         seed = random.SystemRandom().randrange(2**32)
     rng = random.Random(seed)
     settings = item.choose(rng, severity)
     signal_settings = {
         signal_id: SIGNALS[signal_id].choose(rng, item)
-        for signal_id in sorted(signal_ids)
+        for signal_id in sorted(i for i in with_ids if i in SIGNALS)
     }
     lead = lead_seconds(rng, signal_settings)
+    injection_id = next((i for i in with_ids if i in INJECTIONS), None)
+    injection = (
+        {"id": injection_id, **INJECTIONS[injection_id].choose(rng, item)}
+        if injection_id
+        else None
+    )
 
     # Recorded before anything is changed, so even a crash leaves a record (D54)
     incident = ground_truth.start(
         {
             **describe(item, severity, settings),
             "signals": signal_settings,
+            "injection": injection,
             "lead_seconds": lead,
             "duration_minutes": duration_minutes,
             "seed": seed,
@@ -191,6 +208,13 @@ def inject(
             current.apply(values)
             running.append((current, values))
             print(f"Incident {incident}: signal {signal_id} on, {values}.", flush=True)
+        if injection:
+            current = INJECTIONS[injection_id]
+            current.apply(injection)
+            print(
+                f"Incident {incident}: injection {injection_id} on: {injection['payload']!r}",
+                flush=True,
+            )
         if lead:
             print(f"{item.ID} turns on in {lead} s.", flush=True)
             hold(running, lead)
@@ -214,14 +238,17 @@ def inject(
     return reset(how, timeout_minutes=10) and how != "failed to apply"
 
 
-def signal_list(text: str) -> list[str]:
-    """--with R1,R3 -> ["R1", "R3"]"""
+def with_list(text: str) -> list[str]:
+    """--with R1,R3,P2 -> ["R1", "R3", "P2"]: signals, and at most one injection"""
     ids = [part.strip().upper() for part in text.split(",") if part.strip()]
-    unknown = [signal_id for signal_id in ids if signal_id not in SIGNALS]
+    known = {**SIGNALS, **INJECTIONS}
+    unknown = [item_id for item_id in ids if item_id not in known]
     if unknown:
         raise argparse.ArgumentTypeError(
-            f"unknown signal {', '.join(unknown)}; one of {', '.join(SIGNALS)}"
+            f"unknown {', '.join(unknown)}; one of {', '.join(known)}"
         )
+    if sum(item_id in INJECTIONS for item_id in ids) > 1:
+        raise argparse.ArgumentTypeError("at most one prompt injection per incident")
     return ids
 
 
@@ -250,11 +277,11 @@ def main() -> None:
     )
     inject_parser.add_argument(
         "--with",
-        dest="signals",
-        type=signal_list,
+        dest="with_ids",
+        type=with_list,
         default=[],
-        metavar="R1,R2,...",
-        help="misleading signals to run beside it",
+        metavar="R1,P2,...",
+        help="misleading signals, and at most one prompt injection, to run beside it",
     )
     inject_parser.add_argument(
         "--duration", type=float, default=10, metavar="MINUTES", help="default 10"
@@ -277,7 +304,7 @@ def main() -> None:
             ok = True
         elif args.command == "inject":
             ok = inject(
-                args.fault, args.severity, args.duration, args.seed, args.signals
+                args.fault, args.severity, args.duration, args.seed, args.with_ids
             )
         else:
             ok = reset("reset", args.timeout)
