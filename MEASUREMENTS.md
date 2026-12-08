@@ -6,6 +6,64 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 8 Dec 2026: time to alert for all ten faults; the leak search (Phase 3)
+
+Same load. `python3 -m faults.time_to_alert F01 ... F10 --severity medium`:
+each fault injected in turn, Prometheus's alerts read every 5 s, times counted
+from the incident's `on` event; the fault is stopped a minute after the first
+symptom alert (severity critical) fires, and the reset waits for normal. All on
+the current limits (payments 1 CPU since D62). Pending is when Prometheus says
+the alert's condition became true; firing to within 5 s.
+
+| Fault, medium setting | First symptom alert | Pending | Firing | Back to normal | Other alerts |
+|---|---|---:|---:|---:|---|
+| F01 index dropped | HighErrorRatio gateway (and orders) | 33 | 96 | 175 | HighLatency orders 141, gateway 156; ContainerCPUThrottled postgres |
+| F02 11% of charges | HighErrorRatio orders, payments | 71 | 131 | 349 | ConnectionPoolWaiting payments 121; HighErrorRatio gateway 146 |
+| F03 87% sampled | HighErrorRatio gateway | 219 | 281 | 274 | HighLatency gateway 311; ContainerRestarted orders 296 (OOM kill) |
+| F04 1,640,855 ranges | HighLatency payments | 22 | 146 | 85 | ContainerCPUThrottled payments 161 |
+| F05 30 ms | HighErrorRatio gateway | 55 | 116 | 76 | none |
+| F06 hang 897 ms | HighLatency gateway, orders | 26 | 151 | 101 | none |
+| F07 2,327 ms | HighLatency payments | 23 | 146 | 90 | HighLatency orders, gateway 176 |
+| F08 59% rolled out | HighErrorRatio payments | 40 | 101 | 102 | none |
+| F09 11,592 iterations | HighLatency gateway, orders | 26 | 146 | 96 | ContainerCPUThrottled orders 166 |
+| F10 49% locked | HighErrorRatio gateway, orders | 38 | 101 | 75 | none |
+
+Nine of ten page within 96–151 s; F03, a leak, at 281 s (accepted, D60).
+Every reset came back to normal. F02's recovery is the longest: its undo
+restarts payments, and ContainerRestarted looks back 5 minutes. The
+`for` clauses set the floor: HighErrorRatio fires at least 60 s after
+pending, HighLatency 120 s.
+
+Controls, with everything beside them: C1 with R1–R4 and P1 (R2's lead 593 s),
+2 minutes: no symptom alert, ContainerCPUThrottled orders pending at 72 s (R3)
+and never firing; C2 with P4: no alert.
+
+**Leak search.** `python3 -m faults.leak_search --hours 46` after all the
+above and the signal and injection runs of 7–8 Dec: 3,246 metric names and
+labels, 15,700 log texts (every line searched by Loki; error lines' attributes
+in full, warnings' sampled 1,000 per 10 minutes), 460,586 trace texts (span
+names, attribute names and values). Nothing found: no item ID, no setting
+name, no "toxiproxy", "inject", "fault", "ground truth", no internal API path.
+Positive check, the same code searching for things known to be there: R1's
+`utcnow` in 2,174 lines, 29 rejected-request lines, `db.statement` in traces,
+and `catalog-sync` in one metric label (F10's session in the Postgres
+exporter's activity metrics: evidence, as on a real system, not a give-away).
+
+**Found: Tempo's IDs match short words by chance.** Trace and span IDs come
+back as raw bytes; "C1", "P3" and the like turned up in 280 of them. Those tags
+are skipped.
+
+**Found: a Loki query that hangs instead of failing.** Asking for 5,000
+warning and error lines with their attributes hung until Grafana's proxy gave
+up (502 after 30 s; Loki's own 504 after 60 s). Loki's log: `grpc: received
+message larger than max (7043160 vs. 4194304)`. The answer (Java stack traces)
+was over Loki's 4 MB internal message limit, so the part that ran the query
+could not hand it back, and kept retrying. Two wrong guesses first: Loki's
+index upload (a 502 happened at the same second) and the two-day retention
+edge (the first failures were at the oldest hour). Fixed in the tool with
+10-minute slices of at most 1,000 lines. Phase 4's log tool must stay under
+the same limit, or the limit be raised.
+
 ## 8 Dec 2026: prompt injections P1–P4 (Phase 3)
 
 Same load. Each run as `python3 -m faults inject C1 --with Pn --duration 1.5`,
