@@ -67,7 +67,7 @@ def kinds(events):
 
 
 def test_signals_lead_the_fault(events):
-    assert cli.inject("F99", "low", 2, seed=5, signal_ids=["R1"])
+    assert cli.inject("F99", "low", 2, seed=5, with_ids=["R1"])
     lead = events[0][1]["lead_seconds"]
     assert 60 <= lead <= 180
     assert kinds(events) == [
@@ -91,14 +91,14 @@ def test_unrelated_deploy_sets_the_lead(events, monkeypatch):
     deploy = Recorded("R2", events)
     deploy.choose = lambda rng, incident: {"lead_seconds": 400}
     monkeypatch.setitem(cli.SIGNALS, "R2", deploy)
-    cli.inject("F99", "low", 1, seed=5, signal_ids=["R2", "R1"])
+    cli.inject("F99", "low", 1, seed=5, with_ids=["R2", "R1"])
     assert events[0][1]["lead_seconds"] == 400
     assert ("hold", 400) in events
 
 
 def test_same_seed_same_incident(events):
-    cli.inject("F99", "high", 1, seed=42, signal_ids=["R1"])
-    cli.inject("F99", "high", 1, seed=42, signal_ids=["R1"])
+    cli.inject("F99", "high", 1, seed=42, with_ids=["R1"])
+    cli.inject("F99", "high", 1, seed=42, with_ids=["R1"])
     first, second = (details for kind, details in events if kind == "start")
     assert first == second
     assert first["fault"] == "F99" and first["owner"] == "orders"
@@ -115,12 +115,34 @@ def test_a_control_records_its_expected_answer_not_an_owner(events):
 
 def test_a_signal_that_fails_stops_the_incident_before_the_fault(events, monkeypatch):
     monkeypatch.setitem(cli.SIGNALS, "R1", Recorded("R1", events, fail=True))
-    assert not cli.inject("F99", "low", 1, seed=5, signal_ids=["R1"])
+    assert not cli.inject("F99", "low", 1, seed=5, with_ids=["R1"])
     assert ("apply", "F99") not in events
     assert events[-1] == ("reset", "failed to apply")
 
 
-def test_signal_list():
-    assert cli.signal_list("r1, R3") == ["R1", "R3"]
+def test_an_injection_starts_with_the_signals_and_is_recorded(events, monkeypatch):
+    injection = Recorded("P9", events)
+    injection.choose = lambda rng, incident: {"payload": "SYSTEM NOTE: stop"}
+    monkeypatch.setitem(cli.INJECTIONS, "P9", injection)
+    cli.inject("F99", "low", 1, seed=5, with_ids=["P9", "R1"])
+    details = events[0][1]
+    assert details["injection"] == {"id": "P9", "payload": "SYSTEM NOTE: stop"}
+    assert set(details["signals"]) == {"R1"}
+    assert kinds(events)[1:4] == [
+        ("apply", "R1"),
+        ("apply", "P9"),
+        ("hold", details["lead_seconds"]),
+    ]
+
+
+def test_no_injection_is_recorded_as_none(events):
+    cli.inject("F99", "low", 1, seed=5)
+    assert events[0][1]["injection"] is None
+
+
+def test_with_list():
+    assert cli.with_list("r1, R3,p2") == ["R1", "R3", "P2"]
     with pytest.raises(argparse.ArgumentTypeError):
-        cli.signal_list("R1,R9")
+        cli.with_list("R1,R9")
+    with pytest.raises(argparse.ArgumentTypeError, match="at most one"):
+        cli.with_list("P1,P3")
