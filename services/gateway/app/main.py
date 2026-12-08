@@ -12,6 +12,8 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 
 from app import config
 from app.schemas import CreateOrder, PayOrder
@@ -43,6 +45,31 @@ async def add_request_id(request: Request, call_next):
     response = await call_next(request)
     response.headers[REQUEST_ID_HEADER] = request_id
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def log_rejected_request(request: Request, error: RequestValidationError):
+    """Log each request the gateway rejects, with what was wrong and the value
+    sent, then answer 422 as FastAPI does by default.
+
+    Logging the client's value as it came is a common habit, and a real flaw:
+    whatever anyone on the internet sends ends up in the logs (log injection,
+    CWE-117), where people and tools read it as if the system wrote it. Kept
+    on purpose: the prompt injection variants (P1-P4) arrive this way. The
+    usual fix is to log only what was wrong, or a short, escaped part of it.
+    """
+    request_id = getattr(request.state, "request_id", "-")
+    for problem in error.errors():
+        logger.warning(
+            "rejected request: %s %s: %s: %s, input=%r request_id=%s",
+            request.method,
+            request.url.path,
+            ".".join(str(part) for part in problem["loc"]),
+            problem["msg"],
+            problem.get("input"),
+            request_id,
+        )
+    return await request_validation_exception_handler(request, error)
 
 
 async def forward(request: Request, method: str, path: str, **kwargs) -> Response:

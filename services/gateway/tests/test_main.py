@@ -94,3 +94,15 @@ def test_orders_being_down_becomes_502(client):
     response = client.get("/products")
 
     assert response.status_code == 502
+
+
+def test_rejected_request_is_logged_with_its_input(client, caplog):
+    sent = {"customer_email": "not an email", "product_id": 1, "quantity": 1}
+    with caplog.at_level("WARNING", logger="gateway"):
+        response = client.post("/orders", json=sent, headers={"X-Request-ID": "r1"})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "customer_email"]
+    [line] = [r.getMessage() for r in caplog.records if r.name == "gateway"]
+    assert line.startswith("rejected request: POST /orders: body.customer_email: ")
+    assert "input='not an email' request_id=r1" in line
