@@ -71,13 +71,15 @@ lint: ## Check the Python code's style and formatting
 
 test: test-python test-java ## Run every test
 
-test-python: ## Run the Python tests, one service at a time, then the fault injector's
+test-python: ## Run the Python tests, one service at a time, then the fault injector's and the investigator's
 	@for service in $(PYTHON_SERVICES); do \
 		echo "== $$service"; \
 		uv run --directory services/$$service pytest -q || exit 1; \
 	done
 	@echo "== faults"
 	uv run pytest -q faults
+	@echo "== investigator"
+	uv run --directory investigator pytest -q
 
 test-java: ## Run the payments tests
 	cd services/payments && ./mvnw -q -B test

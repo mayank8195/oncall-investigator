@@ -9,8 +9,8 @@ dependencies = [
 
 [tool.ruff]
 # Where our own code lives, so its imports are sorted as ours: the root (faults,
-# changefeed) and each service (`app`)
-src = [".", "services/*"]
+# changefeed), each service and the investigator (`app`)
+src = [".", "services/*", "investigator"]
 
 [tool.ruff.lint]
 # Added on top of ruff's default rules
@@ -33,4 +33,5 @@ members = [
     "services/gateway",
     "services/orders",
     "services/mock-bank",
+    "investigator",
 ]

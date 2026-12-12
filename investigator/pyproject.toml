@@ -1,0 +1,16 @@
+[project]
+name = "investigator"
+version = "0.1.0"
+description = "Investigates an alert with read-only tools and writes a root-cause report."
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.pytest.ini_options]
+# Lets the tests import the app package from this folder
+pythonpath = ["."]
+testpaths = ["tests"]

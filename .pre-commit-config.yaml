@@ -35,5 +35,5 @@ repos:
         name: python tests
         entry: make test-python
         language: system
-        files: ^(services|faults)/.*\.py$
+        files: ^(services|faults|investigator)/.*\.py$
         pass_filenames: false
