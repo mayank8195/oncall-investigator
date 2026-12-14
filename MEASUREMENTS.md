@@ -6,6 +6,40 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 14 Dec 2026: the investigator's metric catalog on live data (Phase 4, piece 2)
+
+`make load RATE=10`. All 30 catalog metrics run for every target against
+live Prometheus: each returns data. Three fixes from that run: Redis queries
+carried the exporter's labels (`instance="redis-exporter:9121"`), now wrapped
+in `sum()`; `cpu_throttled_ratio` is NaN (0 of 0 periods) for containers
+without a CPU limit, so it is offered only for orders, payments, postgres;
+Prometheus refuses `timeout=10.0s` (wants `10s` or plain seconds).
+
+F07 medium (delay 1,808 ms), on at 04:40:09 UTC, window 3 minutes before to
+5 after. Change points found by `summarize`:
+
+| Metric | Change at | Before → after |
+|---|---|---|
+| payments `outbound_latency_p95` (bank-api) | 04:40:24 | 0.093 → 2.43 s |
+| payments `latency_p95`; orders `outbound_latency_p95` (payments) | 04:40:24 | 0.098 → 2.43 s |
+| gateway `latency_p95` | 04:40:39 | 0.069 → 1.55 s |
+| orders `latency_p95` | 04:40:54 | 0.069 → 1.59 s |
+| `requests_in_progress` | 04:40:24 (payments), 04:40:39 (gateway, orders) | 0 → 2–3 |
+
+No change found in CPU, database connections, pools or error ratios (none
+expected). The first change is one point (15 s) after the fault; the order
+of changes follows the call chain back from the bank.
+
+F07 high (delay 4,783 ms, over payments' 3 s bank timeout), on at 04:46:51:
+failed calls carry `error_type` (`java.net.SocketTimeoutException` with no
+status code from payments to bank-api; `504` upstream), so
+`outbound_error_ratio` counts timeouts too. Every error ratio changed at
+04:47:21, 30 s after the fault (a call fails only after 3 s; rates span a
+minute): payments to bank-api 0 → 100%, orders to payments 0 → 100%, the
+pay route 0 → 100% in all three services, but the gateway as a whole only
+0 → 8% (most of its traffic is not paying). Per-route metrics show what the
+whole-service number hides.
+
 ## 8 Dec 2026: time to alert for all ten faults; the leak search (Phase 3)
 
 Same load. `python3 -m faults.time_to_alert F01 ... F10 --severity medium`:
