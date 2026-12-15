@@ -60,6 +60,27 @@ jobs:
       - name: Build every image, without publishing
         run: docker compose -f compose/compose.yaml build
 
+  ui:
+    name: Trace view build and tests
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install packages exactly as locked
+        run: npm ci
+      # tsc checks every file's types, then Vite builds the page
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+
   telemetry:
     name: Check telemetry configs
     runs-on: ubuntu-24.04

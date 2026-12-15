@@ -5,7 +5,7 @@ COMPOSE := docker compose -f compose/compose.yaml
 PYTHON_SERVICES := gateway orders mock-bank
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java check-config reload changes faults
+.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java test-ui check-config reload changes faults
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -77,7 +77,7 @@ lint: ## Check the Python code's style and formatting
 	uvx ruff check .
 	uvx ruff format --check .
 
-test: test-python test-java ## Run every test
+test: test-python test-java test-ui ## Run every test
 
 test-python: ## Run the Python tests, one service at a time, then the fault injector's and the investigator's
 	@for service in $(PYTHON_SERVICES); do \
@@ -88,6 +88,9 @@ test-python: ## Run the Python tests, one service at a time, then the fault inje
 	uv run pytest -q faults
 	@echo "== investigator"
 	uv run --directory investigator pytest -q
+
+test-ui: ## Build the trace view and run its tests
+	cd ui && npm ci --silent && npm run build && npm test
 
 test-java: ## Run the payments tests
 	cd services/payments && ./mvnw -q -B test
