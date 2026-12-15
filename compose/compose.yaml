@@ -310,6 +310,10 @@ services:
     volumes:
       - ../telemetry/tempo.yaml:/etc/tempo/tempo.yaml:ro
       - tempo-data:/var/tempo
+    ports:
+      # Tempo's API, on this Mac only: for the investigator when it runs
+      # outside Compose (during development)
+      - "127.0.0.1:3200:3200"
     restart: unless-stopped
 
   alertmanager:

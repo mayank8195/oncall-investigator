@@ -8,6 +8,7 @@ from pathlib import Path
 
 PROMETHEUS_URL = os.environ.get("PROMETHEUS_URL", "http://127.0.0.1:9090")
 LOKI_URL = os.environ.get("LOKI_URL", "http://127.0.0.1:3100")
+TEMPO_URL = os.environ.get("TEMPO_URL", "http://127.0.0.1:3200")
 
 # The change feed written by changefeed/deploy.py and changefeed/watcher.py
 CHANGES_FILE = Path(

@@ -1,6 +1,7 @@
-"""The live source, against a fake Prometheus and Loki (httpx's MockTransport)
+"""The live source, against a fake Prometheus, Loki and Tempo (httpx's MockTransport)
 and a change feed written to a temporary file."""
 
+import base64
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ def source(handler, changes_file=Path("/nonexistent")):
         "http://prometheus:9090",
         "http://loki:3100",
         changes_file,
+        "http://tempo:3200",
         client=client,
         now=lambda: NOW,
     )
@@ -299,3 +301,194 @@ def test_reads_the_system_s_changes_in_the_window(tmp_path):
 
 def test_no_change_feed_yet_means_no_changes():
     assert source(lambda request: None).changes(Window.around(ALERT, -10, 0)) == []
+
+
+# Tempo
+
+
+def tempo_search(*traces):
+    asked = []
+
+    def handler(request):
+        asked.append(dict(request.url.params))
+        return httpx.Response(200, json={"traces": list(traces)})
+
+    return handler, asked
+
+
+def found(trace_id, duration_ms, status="unset"):
+    return {
+        "traceID": trace_id,
+        "rootServiceName": "gateway",
+        "rootTraceName": "POST /orders/{order_id}/pay",
+        "spanSets": [
+            {
+                "spans": [
+                    {
+                        "name": "POST /charges",
+                        "startTimeUnixNano": str(int(ALERT.timestamp() * 1e9)),
+                        "durationNanos": str(duration_ms * 10**6),
+                        "attributes": [
+                            {"key": "status", "value": {"stringValue": status}}
+                        ],
+                    }
+                ]
+            }
+        ],
+    }
+
+
+def test_searches_requests_the_service_handled():
+    handler, asked = tempo_search()
+    source(handler).find_traces("payments", Window.around(ALERT, -10, 0), 0.5, True)
+    assert asked[0]["q"] == (
+        '{resource.service.name="payments" && kind=server && duration >= 500ms'
+        " && status=error} | select(name, status)"
+    )
+
+
+def test_search_results_come_slowest_first_with_full_ids():
+    handler, _ = tempo_search(
+        found("21f9f6848fb42a7bfacf78821e112a0", 80),
+        found("b" * 32, 2400, status="error"),
+    )
+    matches = source(handler).find_traces(
+        "payments", Window.around(ALERT, -10, 0), 0, False
+    )
+    assert [m.duration for m in matches] == [2.4, 0.08]
+    assert matches[0].error and not matches[1].error
+    # Tempo dropped the leading zero; the logs show all 32 characters
+    assert matches[1].trace_id == "021f9f6848fb42a7bfacf78821e112a0"
+    assert matches[0].root == "gateway: POST /orders/{order_id}/pay"
+
+
+@pytest.mark.parametrize(
+    "service, min_seconds",
+    [
+        ("mock-bank", 0),
+        ('payments" || true || x="', 0),
+        ("payments", -1),
+        ("payments", 61),
+    ],
+)
+def test_search_refuses_what_could_change_the_query(service, min_seconds):
+    handler, asked = tempo_search()
+    with pytest.raises(ValueError):
+        source(handler).find_traces(
+            service, Window.around(ALERT, -5, 0), min_seconds, False
+        )
+    assert asked == []
+
+
+def b64(hex_id):
+    return base64.b64encode(bytes.fromhex(hex_id)).decode()
+
+
+def otlp_span(span_id, parent, name, start_ms, duration_ms, attributes=(), error=None):
+    start = int((ALERT + timedelta(milliseconds=start_ms)).timestamp() * 1e9)
+    raw = {
+        "spanId": b64(span_id),
+        "name": name,
+        "startTimeUnixNano": str(start),
+        "endTimeUnixNano": str(start + duration_ms * 10**6),
+        "attributes": [{"key": k, "value": {"stringValue": v}} for k, v in attributes],
+        "status": {},
+    }
+    if parent:
+        raw["parentSpanId"] = b64(parent)
+    if error:
+        raw["status"] = {"code": "STATUS_CODE_ERROR"}
+        raw["events"] = [
+            {
+                "name": "exception",
+                "attributes": [
+                    {"key": "exception.type", "value": {"stringValue": error[0]}},
+                    {"key": "exception.message", "value": {"stringValue": error[1]}},
+                ],
+            }
+        ]
+    return raw
+
+
+def resource(service, *spans):
+    return {
+        "resource": {
+            "attributes": [{"key": "service.name", "value": {"stringValue": service}}]
+        },
+        "scopeSpans": [{"spans": list(spans)}],
+    }
+
+
+TRACE = {
+    "trace": {
+        "resourceSpans": [
+            resource(
+                "payments",
+                otlp_span(
+                    "00000000000000d1",
+                    "",
+                    "POST /charges",
+                    0,
+                    2450,
+                    [
+                        ("http.route", "/charges"),
+                        ("thread.name", "http-nio-8080-exec-2"),
+                    ],
+                    error=(
+                        "java.lang.ArithmeticException",
+                        "Non-terminating decimal expansion",
+                    ),
+                ),
+                otlp_span(
+                    "00000000000000e1",
+                    "00000000000000d1",
+                    "SELECT payments.charges",
+                    5,
+                    2,
+                    [("db.statement", "select " + "c1_0.id," * 100)],
+                ),
+            ),
+            # The bank's own side: never shown (D78)
+            resource(
+                "mock-bank",
+                otlp_span(
+                    "00000000000000f1", "00000000000000d1", "POST /authorize", 10, 30
+                ),
+            ),
+        ]
+    }
+}
+
+
+def test_reads_a_trace_without_the_bank():
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.path)
+        return httpx.Response(200, json=TRACE)
+
+    spans = source(handler).trace("21f9f6848fb42a7bfacf78821e112a0")
+    assert asked == ["/api/v2/traces/021f9f6848fb42a7bfacf78821e112a0"]
+    assert [s.service for s in spans] == ["payments", "payments"]
+    charge, select = spans
+    assert (charge.span_id, select.parent_id) == (
+        "00000000000000d1",
+        "00000000000000d1",
+    )
+    assert (
+        charge.error
+        == "java.lang.ArithmeticException: Non-terminating decimal expansion"
+    )
+    assert charge.duration == pytest.approx(2.45)
+    # Kept: what helps; dropped: what is the same on every request
+    assert charge.attributes == {"http.route": "/charges"}
+    assert len(select.attributes["db.statement"]) == 300
+
+
+def test_an_unknown_trace_is_empty_and_a_bad_id_is_refused():
+    def handler(request):
+        return httpx.Response(404, text="trace not found")
+
+    assert source(handler).trace("a" * 32) == []
+    with pytest.raises(ValueError):
+        source(handler).trace("../../api/search?q=x")
