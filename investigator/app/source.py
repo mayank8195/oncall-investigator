@@ -13,6 +13,11 @@ from typing import Protocol
 # scrapes, so a finer step would only repeat values
 STEP = timedelta(seconds=15)
 
+# A trace search returns at most this many requests. Tempo can't sort: it
+# stops after this many, in no useful order, and they are sorted slowest
+# first afterwards
+TRACES_FOUND = 50
+
 
 class SourceError(Exception):
     """A source could not answer: unreachable, too slow, or an error from the backend."""
