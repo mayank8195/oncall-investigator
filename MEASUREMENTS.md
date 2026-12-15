@@ -6,6 +6,29 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 15 Dec 2026: the first live investigation (Phase 4, piece 6)
+
+F07 medium (delay 2,425 ms), on at 17:49:20 UTC; `HighLatency` (payments)
+pending from 17:49:33. `python -m app investigate` on Claude Haiku 5.5,
+effort medium, adaptive thinking.
+
+- **Answer:** `identified`, owner `bank-api`, `dependency_latency`,
+  confidence medium. Correct.
+- **Path:** 5 steps (17 tool calls): latency and changes first, then calls
+  to the bank, pool and database; then slow traces, logs and error ratios;
+  one trace (2.72 s in the call to bank-api); then CPU, database, orders
+  and logs to rule out; then the report.
+- **It flagged an inconsistency** a careful engineer would: payments' p95 to
+  the bank shows 4.75 s although calls time out at 3 s with no errors. That
+  is the histogram's 2.5-5 s bucket overreading p95 (Phase 3 finding).
+- **Cost and time:** 27.7 s; tokens: 12 uncached input, 37,947 read from
+  the cache, 14,032 written to it, 5,095 output (512 of it thinking). About
+  $0.0047 at Haiku 5.5's prices, a tenth of the 3-5 cent estimate: caching
+  carries nearly all the input.
+- **Before it:** the API rejected the `.env` key (401, invalid x-api-key);
+  the loop ended with `investigation.failed` and an inconclusive report, as
+  designed; the user replaced the key.
+
 ## 15 Dec 2026: the investigator's tools on live data (Phase 4, piece 5)
 
 F08 medium (rollout 54%), alert `HighErrorRatio` (payments) pending from
