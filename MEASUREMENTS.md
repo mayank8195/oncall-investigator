@@ -6,6 +6,27 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 15 Dec 2026: the investigator's trace source on live data (Phase 4, piece 4)
+
+Same load. Tempo published on `127.0.0.1:3200`.
+
+- **F08 medium** (rollout 59%), 4 minutes: payments' failed requests found
+  with `status=error` on its server spans (18 found; gateway 28). Opened, a
+  trace shows gateway, orders, payments, with payments' span carrying
+  `java.lang.ArithmeticException: Non-terminating decimal expansion`. The
+  slowest error trace (370 ms) was the first request after payments
+  restarted in the fault's deploy: its database lookup took 182 ms while the
+  code warmed up.
+- **Trace IDs.** Tempo's search returned `521f9f68…112a`, 31 characters: it
+  drops leading zeros; logs and the trace API show all 32. Padded back.
+- **F07 medium** (delay 2,491 ms), first 3 minutes: 50 gateway requests of
+  1 s or more found (the cap); the slowest 2.82 s. The bank's own span is
+  removed, so traces show only gateway, orders and payments. Over the 5
+  slowest, self time: payments' call to bank-api 13.41 s of the total (95%),
+  payments handling the charge 0.57 s (4%), orders and gateway about 0.
+- **Span names of calls are generic** (`POST`); the called host is in
+  `server.address`. Piece 5's text must show both.
+
 ## 15 Dec 2026: the investigator's log source on live data (Phase 4, piece 3)
 
 `make load RATE=10`. Normal log volume is small: in 10 minutes about 4 lines
