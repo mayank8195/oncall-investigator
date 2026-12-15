@@ -1,7 +1,7 @@
 # Alertmanager: receives firing alerts from Prometheus and decides who is told,
 # how alerts are grouped, and how often they are repeated.
-# Here every alert goes to one webhook: a placeholder that prints what it
-# receives, until the investigator's API takes its place (Phase 4).
+# Every alert goes to the investigator's webhook, which starts an
+# investigation for the symptom alerts (severity critical) and ignores the rest.
 
 route:
   receiver: investigator
@@ -18,6 +18,6 @@ route:
 receivers:
   - name: investigator
     webhook_configs:
-      - url: http://alert-sink:8080/alerts
+      - url: http://investigator:8100/webhooks/alertmanager
         # Also say when an alert stops firing
         send_resolved: true

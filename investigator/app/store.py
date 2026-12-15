@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS investigations (
     provider TEXT NOT NULL,
     model TEXT NOT NULL,
     source TEXT NOT NULL,           -- live, or the snapshot it read
+    group_key TEXT,                 -- Alertmanager's group, when an alert started it
     status TEXT NOT NULL,           -- running, done
     ended TEXT,                     -- report, steps, tokens, seconds, error ...
     report TEXT,                    -- as JSON
@@ -56,6 +57,12 @@ CREATE TABLE IF NOT EXISTS model_calls (
     request_id TEXT,
     cost_usd REAL,
     PRIMARY KEY (investigation, step)
+);
+CREATE TABLE IF NOT EXISTS feedback (
+    investigation TEXT NOT NULL REFERENCES investigations(id),
+    time TEXT NOT NULL,
+    correct INTEGER NOT NULL,       -- 1: the diagnosis was right
+    note TEXT
 );
 CREATE TABLE IF NOT EXISTS tool_calls (
     investigation TEXT NOT NULL REFERENCES investigations(id),
@@ -98,24 +105,57 @@ class Store:
         provider: str,
         model: str,
         source: str,
+        group_key: str | None = None,
+        started: datetime | None = None,
     ) -> str:
+        """`started` defaults to the clock; the API passes its own, so that
+        comparing start times (one investigation per alert group) uses one clock."""
         investigation = uuid.uuid4().hex[:12]
         with self._connect() as db:
             db.execute(
-                "INSERT INTO investigations (id, started, trigger, anchor, as_of, provider, model, source, status)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running')",
+                "INSERT INTO investigations"
+                " (id, started, trigger, anchor, as_of, provider, model, source, group_key, status)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running')",
                 (
                     investigation,
-                    _now(),
+                    (started or datetime.now(UTC)).isoformat(),
                     json.dumps(trigger),
                     anchor.isoformat(),
                     as_of.isoformat(),
                     provider,
                     model,
                     source,
+                    group_key,
                 ),
             )
         return investigation
+
+    def latest_for_group(self, group_key: str) -> dict | None:
+        """The newest investigation an alert group started, if any."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM investigations WHERE group_key = ? ORDER BY started DESC LIMIT 1",
+                (group_key,),
+            ).fetchone()
+        return _row(row) if row else None
+
+    def spent_since(self, since: datetime) -> float:
+        """Dollars spent on model calls by investigations started since then,
+        finished or still running."""
+        with self._connect() as db:
+            (spent,) = db.execute(
+                "SELECT COALESCE(SUM(m.cost_usd), 0) FROM model_calls m"
+                " JOIN investigations i ON i.id = m.investigation WHERE i.started >= ?",
+                (since.isoformat(),),
+            ).fetchone()
+        return spent
+
+    def add_feedback(self, investigation: str, correct: bool, note: str) -> None:
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO feedback VALUES (?, ?, ?, ?)",
+                (investigation, _now(), int(correct), note),
+            )
 
     def recorder(self, investigation: str, model: str):
         """An `emit` for the agent loop: every event appended in order, and the

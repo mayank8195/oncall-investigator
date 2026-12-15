@@ -13,14 +13,22 @@ help: ## List the commands
 install: ## Install every Python service's packages into .venv
 	uv sync --all-packages
 
+# --remove-orphans: also stop containers of services no longer in compose.yaml
 up: compose/.env ## Build and start the whole system, and wait until it is healthy
-	$(COMPOSE) up --build --detach --wait
+	$(COMPOSE) up --build --detach --wait --remove-orphans
 
-# A random shared secret for the services' internal settings API, made once per
-# machine. Compose reads compose/.env by itself; git ignores it (.env)
+# Random secrets, made once per machine: the services' internal settings API
+# token, and the key behind the investigator's redaction stand-ins. Compose
+# reads compose/.env by itself; git ignores it (.env). A machine set up before
+# the investigator has the token only, so `up` adds the key when it is missing
 compose/.env:
 	@echo "INTERNAL_TOKEN=$$(openssl rand -hex 16)" > $@
 	@chmod 600 $@
+
+up: redaction-key
+.PHONY: redaction-key
+redaction-key: compose/.env
+	@grep -q '^REDACTION_KEY=' compose/.env || echo "REDACTION_KEY=$$(openssl rand -hex 32)" >> compose/.env
 
 # `up` recreates a container only when its compose.yaml entry changes, not when
 # a config file mounted into it is edited; those are re-read on a restart.

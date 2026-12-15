@@ -6,6 +6,9 @@
 !.python-version
 !services/
 services/payments/
+!investigator/
+# The investigator's local store: data, never part of an image
+investigator/data/
 **/__pycache__/
 **/.pytest_cache/
 **/tests/
