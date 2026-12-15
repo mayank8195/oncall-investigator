@@ -2,7 +2,7 @@
 
 An AI agent that investigates production alerts and reports the likely root cause with its evidence, and a benchmark that measures how often the agent is right.
 
-> **Status: the system and its monitoring run; the fault injector is built; the agent does not exist yet.** The services, database, cache and load generator are built, with metrics, logs, traces, dashboards, alerts and a change feed, and all start with one command. The fault injector is built: ten faults (each pages within about 1.5–2.5 minutes, a memory leak in about 5), four misleading signals, two no-fault cases and four kinds of hidden prompt injection, with a search that checks no log, metric or trace gives the answers away. The agent comes next. This page is updated as each part is added.
+> **Status: the system, its monitoring, the fault injector and the agent run; the benchmark is next.** The services, database, cache and load generator are built, with metrics, logs, traces, dashboards, alerts and a change feed, and all start with one command. The fault injector breaks the system in ten ways, with misleading signals, no-fault cases and hidden prompt injections. The agent is built: a critical alert starts an investigation by itself, and a web page follows it live. In a first smoke test of 36 real incidents (not yet a measurement) it named the right cause in 22 of 30 faults, at about $0.007 and 36 seconds each. Measuring it properly, with error bars, is the next phase. This page is updated as each part is added.
 
 ## The problem
 
@@ -12,7 +12,7 @@ When a production system breaks, an on-call engineer gets an alert and has to wo
 
 1. **A system to investigate.** Three small services (two in Python, one in Java) with Postgres and Redis, instrumented with metrics, logs and traces.
 2. **A fault injector.** It breaks that system in ten known ways and records the true cause where the agent can't see it.
-3. **An investigator agent.** It starts from an alert, queries the telemetry through read-only tools, and writes a root-cause report with evidence. It is a plain loop with no agent framework, and it runs on more than one model provider.
+3. **An investigator agent.** It starts from an alert, queries the telemetry through read-only tools, and writes a root-cause report with evidence. It is a plain loop with no agent framework, written so that the model provider can be swapped (Claude today).
 4. **A benchmark.** Because every fault is injected, the right answer is known. Accuracy, time to root cause and cost per investigation are measured, with confidence intervals.
 
 The work is framed as an engagement with a fictional client, a payments startup called Kinnow Pay. The [discovery document](docs/discovery.md) sets out what the client asked for, what is proposed, and how success is measured.
@@ -34,9 +34,12 @@ load generator -> gateway -> orders -> payments -> Toxiproxy -> mock-bank
 | [`services/payments`](services/payments) | Java 21, Spring Boot. Charges an order through the bank, once, however often it is asked |
 | [`services/mock-bank`](services/mock-bank) | Python. A stub for the external bank, reached through Toxiproxy (as is Redis) so that it can be made slow or unreachable |
 | [`compose/`](compose) | Docker Compose: the services, Postgres, Redis, Toxiproxy and the monitoring tools |
-| [`telemetry/`](telemetry) | Monitoring: an OpenTelemetry Collector forwarding to Prometheus (metrics), Loki (logs) and Tempo (traces), shown in Grafana. Every service sends traces, metrics and JSON logs, so one request can be followed from the gateway to the bank, and from a log line to its trace. Exporters add Postgres and Redis metrics; the Collector reads every container's CPU and memory. Three Grafana dashboards (services, resources, the JVM) and ten alert rules, sent through Alertmanager to a placeholder that the investigator will replace |
+| [`telemetry/`](telemetry) | Monitoring: an OpenTelemetry Collector forwarding to Prometheus (metrics), Loki (logs) and Tempo (traces), shown in Grafana. Every service sends traces, metrics and JSON logs, so one request can be followed from the gateway to the bank, and from a log line to its trace. Exporters add Postgres and Redis metrics; the Collector reads every container's CPU and memory. Three Grafana dashboards (services, resources, the JVM) and ten alert rules, sent through Alertmanager to the investigator |
 | [`changefeed/`](changefeed) | The change feed: a deploy script and a Docker events watcher, both writing to one file of deploys and container restarts |
 | [`faults/`](faults) | The fault injector: turns a fault on for a while, records the true cause first in a file the agent can't reach, then turns it off and waits until every container is healthy and no alert is pending. Ten faults: a slow bank, an unreachable cache, a bad config deploy, a buggy release, a missing index, a stalled job holding locks, a memory leak, CPU saturation, a database connection leak and garbage-collection pressure. Four harmless misleading signals can run beside them (a noisy deprecation warning, an unrelated deploy, a scheduled CPU spike, a slow report query), and two no-fault cases replace them (nothing wrong; a blip that is already over). Prompt injections reach the logs the way an attacker's would: text sent to the public gateway, which logs the input it rejects |
+| [`investigator/`](investigator) | The agent (Python, Claude Haiku 5.5). Read-only tools over metrics, logs, traces, deploys and a service map, each answering with a short summary; a hand-written loop with step, token and time limits that always ends in a structured report; sensitive values masked before anything reaches the model; every investigation kept with its events and cost. Runs as a service: Alertmanager's webhook starts one investigation per incident, within a daily budget |
+| [`ui/`](ui) | A web page (React, TypeScript) that follows an investigation live: what the agent thought, each tool call and its answer, the cost, then the report, shown as plain text |
+| [`evals/`](evals) | The smoke test that runs real incidents through the whole service; the benchmark comes next |
 | [`scripts/seed/`](scripts/seed) | Synthetic data: 200 products, 8 million orders over a year, a charge for each order that tried to pay |
 | [`loadgen/`](loadgen) | A k6 script that sends steady traffic |
 | [`MEASUREMENTS.md`](MEASUREMENTS.md) | Measurements and observations: memory under load, the fresh-clone check, what was found |
@@ -68,12 +71,19 @@ python3 -m faults.leak_search                            # check nothing in the 
 
 `make help` lists every command. The gateway listens on `http://127.0.0.1:8000`, with interactive documentation at `/docs`. Grafana is at `http://127.0.0.1:3000` (no login; dashboards under On-call Investigator), Prometheus at `http://127.0.0.1:9090`, Loki's API at `http://127.0.0.1:3100`, Tempo's at `http://127.0.0.1:3200`, Alertmanager at `http://127.0.0.1:9093`, and the investigator's API at `http://127.0.0.1:8100` (critical alerts start investigations by themselves, within a daily model budget).
 
+To watch the agent work: put `ANTHROPIC_API_KEY=...` in `.env` (ignored by git) before `make up`, break something as above, and open the page that follows each investigation live:
+
+```
+cd ui && npm install && npm run dev   # then http://localhost:5173
+cd investigator && uv run --env-file ../.env python -m app investigate --alert alert.json   # or one by hand
+```
+
 To work on the code:
 
 ```
 make install        # install the Python packages
 pre-commit install  # set up the commit checks
-make test           # Python and Java tests
+make test           # Python, Java and trace view tests
 ```
 
 Work goes on a branch and reaches `main` through a pull request; CI runs the linter, the tests and the image builds on each one.
