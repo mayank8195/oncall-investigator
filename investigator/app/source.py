@@ -82,6 +82,34 @@ class ChangeRecord:
     details: dict
 
 
+@dataclass(frozen=True)
+class TraceMatch:
+    """One request found by a trace search: the asked service's part of it."""
+
+    trace_id: str
+    start: datetime
+    root: str  # where the request entered, e.g. "gateway: POST /orders/{order_id}/pay"
+    span: str  # the asked service's span, e.g. "POST /charges"
+    duration: float  # of that span, in seconds
+    error: bool
+
+
+@dataclass(frozen=True)
+class Span:
+    """One step of a request: a service handling it, or calling something."""
+
+    span_id: str
+    parent_id: str  # "" for the first step
+    service: str
+    name: str
+    start: datetime
+    duration: float  # seconds
+    error: str  # "" when it went well; else the exception or status message
+    attributes: dict[
+        str, str
+    ]  # the few that help: route, status code, called host, SQL
+
+
 class Source(Protocol):
     def metric(self, query: str, window: Window) -> list[Series]:
         """The query's series over the window, one point per STEP. Only queries
@@ -97,4 +125,15 @@ class Source(Protocol):
 
     def changes(self, window: Window) -> list[ChangeRecord]:
         """Deploys and container events of the system's own components, oldest first."""
+        ...
+
+    def find_traces(
+        self, service: str, window: Window, min_seconds: float, errors_only: bool
+    ) -> list[TraceMatch]:
+        """Requests the service handled in the window that took at least
+        `min_seconds` (and failed, if `errors_only`), slowest first."""
+        ...
+
+    def trace(self, trace_id: str) -> list[Span]:
+        """Every step of one request, as the order they started in; [] when unknown."""
         ...

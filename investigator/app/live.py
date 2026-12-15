@@ -1,6 +1,8 @@
 """The live source: asks the running system's backends (PROJECT.md 3.3)."""
 
+import base64
 import json
+import math
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -9,11 +11,21 @@ from pathlib import Path
 import httpx
 
 from app import config
-from app.source import STEP, ChangeRecord, LogLine, Logs, Series, SourceError, Window
+from app.source import (
+    STEP,
+    ChangeRecord,
+    LogLine,
+    Logs,
+    Series,
+    SourceError,
+    Span,
+    TraceMatch,
+    Window,
+)
 
-# The services whose logs the agent may read; the bank's are another
-# company's (D78), and Postgres and Redis logs are not collected
-LOG_SERVICES = ("gateway", "orders", "payments")
+# The services whose logs and traces the agent may read; the bank's are
+# another company's (D78), and Postgres and Redis send neither
+SERVICES = ("gateway", "orders", "payments")
 
 # What the agent may name in the change feed: the system's own components
 CHANGE_SERVICES = ("gateway", "orders", "payments", "postgres", "redis")
@@ -33,6 +45,25 @@ LINES_PER_SLICE = 200
 # Of a stack trace, the exception and the first frames: where it was thrown
 STACK_FRAMES = 6
 
+# Tempo can't sort a search: it stops after `limit` traces, in no useful
+# order. So it is asked for up to this many, and the slowest come first
+TRACES_FOUND = 50
+# The attributes of a step worth reading; the rest (client ports, thread
+# names, user agents) are the same on every request
+SPAN_ATTRIBUTES = (
+    "http.route",
+    "http.response.status_code",
+    "server.address",
+    "db.system",
+    "db.name",
+    "db.operation",
+    "db.statement",
+    "error.type",
+)
+STATEMENT_CHARS = 300
+# Spans of services the agent may not see: the bank is another company's (D78)
+HIDDEN_SERVICES = {"mock-bank"}
+
 
 class LiveSource:
     def __init__(
@@ -40,12 +71,14 @@ class LiveSource:
         prometheus_url: str = config.PROMETHEUS_URL,
         loki_url: str = config.LOKI_URL,
         changes_file: Path = config.CHANGES_FILE,
+        tempo_url: str = config.TEMPO_URL,
         client: httpx.Client | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ):
         self._prometheus = prometheus_url
         self._loki = loki_url
         self._changes_file = changes_file
+        self._tempo = tempo_url
         self._client = client or httpx.Client(timeout=config.QUERY_TIMEOUT_SECONDS + 2)
         self._now = now
 
@@ -140,6 +173,77 @@ class LiveSource:
                 records.append(_change_record(entry, time))
         return sorted(records, key=lambda record: record.time)
 
+    def find_traces(
+        self, service: str, window: Window, min_seconds: float, errors_only: bool
+    ) -> list[TraceMatch]:
+        # Built from checked values only, never from the model's text
+        if service not in SERVICES:
+            raise ValueError(f"traces are searched for: {', '.join(SERVICES)}")
+        if not 0 <= min_seconds <= 60:
+            raise ValueError("the minimum duration is between 0 and 60 seconds")
+        end = self._end(window)
+        if end is None:
+            return []
+        # kind=server: the requests the service handled, not its own calls out
+        conditions = [f'resource.service.name="{service}"', "kind=server"]
+        if min_seconds:
+            conditions.append(f"duration >= {round(min_seconds * 1000)}ms")
+        if errors_only:
+            conditions.append("status=error")
+        answer = self._get(
+            "Tempo",
+            f"{self._tempo}/api/search",
+            {
+                "q": "{" + " && ".join(conditions) + "} | select(name, status)",
+                "start": math.floor(window.start.timestamp()),
+                "end": math.ceil(end.timestamp()),
+                "limit": TRACES_FOUND,
+                "spss": 1,
+            },
+        )
+        matches = []
+        for found in answer.get("traces", []):
+            for span in found["spanSets"][0]["spans"]:
+                attributes = {
+                    item["key"]: _value(item["value"]) for item in span["attributes"]
+                }
+                matches.append(
+                    TraceMatch(
+                        # Tempo's search drops leading zeros; logs and the trace
+                        # API use all 32 characters, so the same ID looks the same
+                        trace_id=found["traceID"].zfill(32),
+                        start=_from_nanoseconds(span["startTimeUnixNano"]),
+                        root=f"{found.get('rootServiceName', '?')}: {found.get('rootTraceName', '?')}",
+                        span=span.get("name", ""),
+                        duration=int(span["durationNanos"]) / 1e9,
+                        error=attributes.get("status") == "error",
+                    )
+                )
+        return sorted(matches, key=lambda match: (-match.duration, match.trace_id))
+
+    def trace(self, trace_id: str) -> list[Span]:
+        # The ID comes from the model and goes into a URL: hex only
+        if not re.fullmatch(r"[0-9a-f]{16,32}", trace_id):
+            raise ValueError("a trace ID is 32 hexadecimal characters")
+        trace_id = trace_id.zfill(32)
+        answer = self._get(
+            "Tempo", f"{self._tempo}/api/v2/traces/{trace_id}", {}, missing=True
+        )
+        if answer is None:
+            return []
+        spans = []
+        for resource in answer.get("trace", {}).get("resourceSpans", []):
+            fields = {
+                item["key"]: _value(item["value"])
+                for item in resource["resource"]["attributes"]
+            }
+            service = fields.get("service.name", "")
+            if service in HIDDEN_SERVICES:
+                continue
+            for scope in resource.get("scopeSpans", []):
+                spans += [_span(service, raw) for raw in scope.get("spans", [])]
+        return sorted(spans, key=lambda span: (span.start, span.span_id))
+
     def _end(self, window: Window) -> datetime | None:
         """The window's end, but never past now: asked about the future,
         Prometheus repeats the last value for up to 5 minutes, which would look
@@ -147,11 +251,16 @@ class LiveSource:
         end = min(window.end, self._now())
         return end if end > window.start else None
 
-    def _get(self, backend: str, url: str, params: dict) -> dict:
+    def _get(
+        self, backend: str, url: str, params: dict, missing: bool = False
+    ) -> dict | None:
+        """The answer as JSON. With `missing`, None for a 404 (a trace ID Tempo doesn't know)."""
         try:
             response = self._client.get(url, params=params)
         except httpx.HTTPError as error:
             raise SourceError(f"{backend} did not answer: {error!r}") from error
+        if missing and response.status_code == 404:
+            return None
         if response.status_code != 200:
             try:
                 reason = response.json()["error"]
@@ -164,8 +273,8 @@ class LiveSource:
 def _log_query(service: str, level: str, contains: str) -> str:
     # The service, level and text come from the model: each is checked or
     # escaped before it becomes part of LogQL
-    if service not in LOG_SERVICES:
-        raise ValueError(f"logs are kept for: {', '.join(LOG_SERVICES)}")
+    if service not in SERVICES:
+        raise ValueError(f"logs are kept for: {', '.join(SERVICES)}")
     if level not in SEVERITY:
         raise ValueError(f"level is one of: {', '.join(SEVERITY)}")
     if len(contains) > 200 or "`" in contains:
@@ -221,6 +330,56 @@ def _change_record(entry: dict, time: datetime) -> ChangeRecord:
 
 def _only(entry: dict, keys: list[str]) -> dict:
     return {key: entry[key] for key in keys if key in entry}
+
+
+def _span(service: str, raw: dict) -> Span:
+    attributes = {
+        item["key"]: _value(item["value"]) for item in raw.get("attributes", [])
+    }
+    kept = {key: str(attributes[key]) for key in SPAN_ATTRIBUTES if key in attributes}
+    if "db.statement" in kept:
+        kept["db.statement"] = kept["db.statement"][:STATEMENT_CHARS]
+    start = _from_nanoseconds(raw["startTimeUnixNano"])
+    return Span(
+        span_id=_hex(raw["spanId"]),
+        parent_id=_hex(raw.get("parentSpanId", "")),
+        service=service,
+        name=raw["name"],
+        start=start,
+        duration=(int(raw["endTimeUnixNano"]) - int(raw["startTimeUnixNano"])) / 1e9,
+        error=_error(raw),
+        attributes=kept,
+    )
+
+
+def _error(raw: dict) -> str:
+    """What went wrong, from the exception the step recorded or its status; "" if nothing."""
+    if raw.get("status", {}).get("code") != "STATUS_CODE_ERROR":
+        return ""
+    for event in raw.get("events", []):
+        if event.get("name") == "exception":
+            fields = {
+                item["key"]: _value(item["value"])
+                for item in event.get("attributes", [])
+            }
+            return f"{fields.get('exception.type', '')}: {fields.get('exception.message', '')}".strip(
+                ": "
+            )
+    return raw["status"].get("message") or "error"
+
+
+def _value(value: dict):
+    # OTLP JSON wraps every value in its type: {"stringValue": "x"}, {"intValue": "3"}
+    return next(iter(value.values()), "")
+
+
+def _hex(span_id: str) -> str:
+    # Tempo's trace API sends span IDs in base64; hex is how every other tool shows them
+    return base64.b64decode(span_id).hex() if span_id else ""
+
+
+def _from_nanoseconds(value: str) -> datetime:
+    return datetime.fromtimestamp(int(value) / 1e9, UTC)
 
 
 def _nanoseconds(time: datetime) -> int:
