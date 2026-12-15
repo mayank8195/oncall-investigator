@@ -41,3 +41,7 @@ investigator/data/
 
 # The page as built by Vite
 ui/dist/
+
+# Smoke test results and logs, and notes kept between sessions
+evals/data/
+OVERNIGHT_NOTES.md

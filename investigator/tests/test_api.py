@@ -81,25 +81,31 @@ def test_resolved_and_warning_alerts_start_nothing(setup, payload, reason):
     assert client.get("/investigations").json() == []
 
 
-def test_one_investigation_per_alert_group(setup):
+def test_one_investigation_per_incident(setup):
     client, _, clock = setup
-    first = client.post("/webhooks/alertmanager", json=webhook(alert())).json()[
-        "started"
-    ]
-    # Alertmanager's next notification for the same group a minute later
-    clock["now"] = NOW + timedelta(minutes=1)
+    first = client.post("/webhooks/alertmanager", json=webhook(alert())).json()
+    # Alertmanager's next notification for the same firing (same start)
+    clock["now"] = NOW + timedelta(minutes=20)
     again = client.post("/webhooks/alertmanager", json=webhook(alert())).json()
-    assert again == {"started": None, "reason": f"already investigated as {first}"}
-    # The same group half an hour later is a new incident
-    clock["now"] = NOW + timedelta(minutes=31)
-    assert client.post("/webhooks/alertmanager", json=webhook(alert())).json()[
-        "started"
-    ]
-    # Another group is another incident
-    other = client.post(
+    assert again == {
+        "started": None,
+        "reason": f"already investigated as {first['started']}",
+    }
+    # Another group a minute after the first: the same incident, firing at
+    # another service
+    clock["now"] = NOW + timedelta(minutes=1)
+    same = client.post(
         "/webhooks/alertmanager", json=webhook(alert(), group="other")
     ).json()
-    assert other["started"]
+    assert same["started"] is None
+    assert same["reason"].startswith("part of the incident")
+    # The same group firing again later, with a new start: a new incident,
+    # even within the half hour another fault often fires the same group
+    clock["now"] = NOW + timedelta(minutes=25)
+    new = client.post(
+        "/webhooks/alertmanager", json=webhook(alert(starts="2026-12-11T09:54:00Z"))
+    ).json()
+    assert new["started"]
 
 
 def test_nothing_starts_once_the_budget_is_spent(setup):

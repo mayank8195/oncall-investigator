@@ -139,6 +139,14 @@ class Store:
             ).fetchone()
         return _row(row) if row else None
 
+    def latest_from_alert(self) -> dict | None:
+        """The newest investigation any alert started."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM investigations WHERE group_key IS NOT NULL ORDER BY started DESC LIMIT 1"
+            ).fetchone()
+        return _row(row) if row else None
+
     def spent_since(self, since: datetime) -> float:
         """Dollars spent on model calls by investigations started since then,
         finished or still running."""
