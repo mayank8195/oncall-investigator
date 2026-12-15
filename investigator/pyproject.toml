@@ -5,6 +5,7 @@ description = "Investigates an alert with read-only tools and writes a root-caus
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28.1",
+    "pydantic>=2.13.5",
 ]
 
 [dependency-groups]

@@ -13,6 +13,7 @@ import httpx
 from app import config
 from app.source import (
     STEP,
+    TRACES_FOUND,
     ChangeRecord,
     LogLine,
     Logs,
@@ -45,9 +46,6 @@ LINES_PER_SLICE = 200
 # Of a stack trace, the exception and the first frames: where it was thrown
 STACK_FRAMES = 6
 
-# Tempo can't sort a search: it stops after `limit` traces, in no useful
-# order. So it is asked for up to this many, and the slowest come first
-TRACES_FOUND = 50
 # The attributes of a step worth reading; the rest (client ports, thread
 # names, user agents) are the same on every request
 SPAN_ATTRIBUTES = (

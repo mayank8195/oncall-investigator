@@ -25,7 +25,8 @@ TITLE = "Slow external dependency: the bank answers slowly"
 OWNER = "mock-bank"
 FAILURE_MODE = "dependency_latency"
 ALIASES = {
-    "owner": ["bank", "external-bank"],
+    # bank-api: the name the investigator's report uses, the only one it ever sees
+    "owner": ["bank-api", "bank", "external-bank"],
     "failure_mode": ["slow_dependency", "upstream_latency", "third_party_latency"],
 }
 
