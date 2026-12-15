@@ -470,6 +470,7 @@ name = "investigator"
 version = "0.1.0"
 source = { virtual = "investigator" }
 dependencies = [
+    { name = "anthropic" },
     { name = "httpx" },
     { name = "pydantic" },
 ]
@@ -482,6 +483,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anthropic", specifier = ">=1.12.1" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "pydantic", specifier = ">=2.13.5" },
 ]

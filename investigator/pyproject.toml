@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Investigates an alert with read-only tools and writes a root-cause report."
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=1.12.1",
     "httpx>=0.28.1",
     "pydantic>=2.13.5",
 ]
