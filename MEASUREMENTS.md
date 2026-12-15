@@ -6,6 +6,28 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 15 Dec 2026: the investigator's tools on live data (Phase 4, piece 5)
+
+F08 medium (rollout 54%), alert `HighErrorRatio` (payments) pending from
+05:42:18 UTC. Every tool called live through the snapshot recorder:
+
+- `list_changes` (default: an hour back): the deploy 42 s before the alert
+  and payments' exit 143; also the system's own starts, and the previous
+  test incident's fault deploy and its undo 30 minutes earlier (recorded as
+  a Phase 5 open decision).
+- `query_metric error_ratio_by_route payments`: `/charges` 0% to 29% at the
+  alert.
+- `search_logs payments error`: 57 lines, one pattern, thrown at
+  `InstalmentOffer.monthlyPaise`.
+- `find_traces payments errors_only`: 50 found (the cap); each about 10 ms.
+- `get_trace`: the failed request, gateway 502 down to payments' exception.
+
+Five calls recorded into 118 KB; replayed from the snapshot, the text was
+identical. Found: with the window reaching 3 minutes past the alert one
+minute after it fired, the metric text said "no data after (+1:00)", which
+reads as a service going quiet; fixed by an as-of time per investigation
+(D80) and checked again live.
+
 ## 15 Dec 2026: the investigator's trace source on live data (Phase 4, piece 4)
 
 Same load. Tempo published on `127.0.0.1:3200`.
