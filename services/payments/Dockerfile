@@ -36,13 +36,14 @@ RUN set -u; \
     done; \
     exit 1
 
-COPY pom.xml ./
+COPY maven-settings.xml pom.xml ./
 COPY src src
 
 # Tests run in CI and with `make test`, not during the image build.
 # The cache mount keeps Maven's downloaded libraries between builds on this
-# machine, without putting them in the image.
-RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp package -DskipTests
+# machine, without putting them in the image. -s: libraries from Google's
+# mirror of Maven Central (maven-settings.xml says why)
+RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -s maven-settings.xml package -DskipTests
 
 # Stage 2: the image that runs. Only a Java runtime and the jar.
 FROM eclipse-temurin:21.0.12.1_1-jre-noble
