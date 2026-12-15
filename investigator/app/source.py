@@ -51,9 +51,50 @@ class Series:
     points: list[tuple[datetime, float]]
 
 
+@dataclass(frozen=True)
+class LogLine:
+    time: datetime
+    level: str  # from the severity number: error, warn, info ...
+    # The code that wrote it, e.g. com.kinnowpay.payments.charge.ChargeService
+    logger: str
+    message: str
+    version: str  # the service's version when it wrote the line
+    trace_id: str  # "" when the line was not written during a request
+    exception_type: str  # "" when the line carries no exception
+    exception_message: str
+    stack: str  # the first frames only
+
+
+@dataclass(frozen=True)
+class Logs:
+    # Oldest first; a sample when there are more than a call may fetch
+    lines: list[LogLine]
+    total: int  # every matching line in the window, sampled or not
+
+
+@dataclass(frozen=True)
+class ChangeRecord:
+    """One entry of the change feed: a deploy, or a container starting, exiting or killed."""
+
+    time: datetime
+    service: str
+    kind: str  # deploy, start, exit, oom
+    details: dict
+
+
 class Source(Protocol):
     def metric(self, query: str, window: Window) -> list[Series]:
         """The query's series over the window, one point per STEP. Only queries
         from the curated catalog (app/metrics.py) are ever asked (D66), so a
         snapshot can hold the answer to each of them."""
+        ...
+
+    def logs(self, service: str, window: Window, level: str, contains: str) -> Logs:
+        """A service's lines at `level` or more severe, holding `contains` (any
+        case; "" for all). The lines are capped per call (D73); the total is
+        exact."""
+        ...
+
+    def changes(self, window: Window) -> list[ChangeRecord]:
+        """Deploys and container events of the system's own components, oldest first."""
         ...
