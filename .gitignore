@@ -35,3 +35,6 @@ changefeed/data/
 
 # Fault injector: the ground truth, i.e. the answers (D54)
 faults/data/
+
+# The investigator's store: investigations, events, costs
+investigator/data/
