@@ -38,3 +38,6 @@ faults/data/
 
 # The investigator's store: investigations, events, costs
 investigator/data/
+
+# The page as built by Vite
+ui/dist/
