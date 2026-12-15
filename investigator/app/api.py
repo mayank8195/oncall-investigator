@@ -8,8 +8,10 @@
     POST /investigations/{id}/feedback was the diagnosis right?
 
 Only alerts about symptoms start an investigation (severity "critical",
-D50), one per Alertmanager group (D75): a group's repeat notifications and
-its "resolved" message start nothing. Every investigation costs money, so
+D50), one per incident: a group's repeat notifications for the same firing (same
+start) and its "resolved" message start nothing, nor does another group's
+alert within 5 minutes of the last one, since one incident fires several
+groups (D75, D87). Every investigation costs money, so
 none starts once today's spend reaches the daily budget.
 
 Investigations run in their own threads; the API answers at once with the
@@ -25,6 +27,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
@@ -40,8 +43,10 @@ from app.tools import Investigation
 
 logger = logging.getLogger("investigator")
 
-# A group's repeat notifications within this time start nothing new
-SAME_INCIDENT = timedelta(minutes=30)
+# One incident fires several alert groups (errors at the gateway, latency at
+# orders...), a minute or two apart: any alert this soon after the last
+# alert-started investigation belongs to the same incident (D87)
+SAME_INCIDENT_ANY_GROUP = timedelta(minutes=5)
 # How often the event stream looks for new events, and sends a comment so
 # proxies don't close a quiet connection
 POLL_SECONDS = 0.5
@@ -138,19 +143,28 @@ def build(runner: Runner) -> FastAPI:
         if not alerts:
             return {"started": None, "reason": "no symptom alert"}
         group = payload.get("groupKey", "")
+        alert = min(alerts, key=lambda one: one["startsAt"])
+        # A repeat notification for the same firing carries the same start;
+        # a new incident in the same group starts later (D87)
         latest = store.latest_for_group(group)
-        if (
-            latest
-            and runner.now() - datetime.fromisoformat(latest["started"]) < SAME_INCIDENT
-        ):
+        if latest and latest["trigger"].get("startsAt") == alert["startsAt"]:
             return {
                 "started": None,
                 "reason": f"already investigated as {latest['id']}",
             }
+        recent = store.latest_from_alert()
+        if (
+            recent
+            and runner.now() - datetime.fromisoformat(recent["started"])
+            < SAME_INCIDENT_ANY_GROUP
+        ):
+            return {
+                "started": None,
+                "reason": f"part of the incident investigated as {recent['id']}",
+            }
         if runner.over_budget():
             logger.warning("alert %s not investigated: today's budget is spent", group)
             return {"started": None, "reason": "today's budget is spent"}
-        alert = min(alerts, key=lambda one: one["startsAt"])
         trigger = {
             key: alert[key]
             for key in ("labels", "annotations", "startsAt")
@@ -229,7 +243,13 @@ def create() -> FastAPI:
     runner = Runner(
         store=Store(config.INVESTIGATIONS_DB),
         source=LiveSource(),
-        model=Anthropic(name=config.MODEL, effort=config.EFFORT),
+        model=Anthropic(
+            name=config.MODEL,
+            effort=config.EFFORT,
+            record_to=Path(config.RECORD_RESPONSES)
+            if config.RECORD_RESPONSES
+            else None,
+        ),
         redactor=Redactor(config.REDACTION_KEY.encode()),
         executor=ThreadPoolExecutor(max_workers=config.PARALLEL_INVESTIGATIONS),
         budget_usd=config.DAILY_BUDGET_USD,

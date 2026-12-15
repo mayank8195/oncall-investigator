@@ -350,7 +350,10 @@ services:
       INVESTIGATIONS_DB: /data/investigations.db
       # The secret behind redaction's stand-ins, made by `make up` (D76)
       REDACTION_KEY: ${REDACTION_KEY:-}
-      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-0.50}
+      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-0.25}
+      # When set (e.g. /data/responses), the model's raw answers are saved for
+      # tests to replay (D74)
+      RECORD_RESPONSES: ${RECORD_RESPONSES:-}
     volumes:
       - ../changefeed/data:/changes:ro
       - investigator-data:/data
