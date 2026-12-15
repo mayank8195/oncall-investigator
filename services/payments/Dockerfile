@@ -2,7 +2,13 @@
 # Built from this folder:  docker build services/payments
 
 # Stage 1: compile and package. Needs the full JDK and Maven.
-FROM eclipse-temurin:21.0.12.1_1-jdk-noble AS build
+# The official Maven image: the same Maven as the wrapper (3.9.16) on the same
+# JDK (Temurin 21.0.12.1), already installed. The wrapper would download Maven
+# during the build, and that download failed in CI again and again from 14 Dec
+# 2026 (fast failures from GitHub's machines only; three tries didn't help)
+# while the same address worked from the Mac. Pinned by digest, so the tag
+# can't move under us
+FROM maven:3.9.16-eclipse-temurin-21-noble@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320 AS build
 WORKDIR /build
 
 # The OpenTelemetry Java agent: instruments the app from outside, the Java
@@ -30,14 +36,13 @@ RUN set -u; \
     done; \
     exit 1
 
-COPY mvnw pom.xml ./
-COPY .mvn .mvn
+COPY pom.xml ./
 COPY src src
 
 # Tests run in CI and with `make test`, not during the image build.
 # The cache mount keeps Maven's downloaded libraries between builds on this
 # machine, without putting them in the image.
-RUN --mount=type=cache,target=/root/.m2 ./mvnw -B -ntp package -DskipTests
+RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp package -DskipTests
 
 # Stage 2: the image that runs. Only a Java runtime and the jar.
 FROM eclipse-temurin:21.0.12.1_1-jre-noble
