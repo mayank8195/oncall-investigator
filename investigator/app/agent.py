@@ -37,7 +37,7 @@ class Limits:
     steps: int = 15  # model calls
     tokens: int = 600_000  # every token sent and received, summed over the calls
     seconds: float = 300
-    # One request's prompt. Haiku 5.5 charges double past 100K (D69)
+    # One request's prompt. Past 100K, Haiku 5.5 costs five times as much (D69)
     prompt_tokens: int = 100_000
 
 

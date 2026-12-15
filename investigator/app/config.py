@@ -35,3 +35,11 @@ REDACTION_KEY = os.environ.get("REDACTION_KEY") or secrets.token_hex(32)
 
 # Where to save the model's raw responses, for tests to replay (D74); unset: not saved
 RECORD_RESPONSES = os.environ.get("RECORD_RESPONSES", "")
+
+# Where investigations, their events and their costs are kept (app/store.py)
+INVESTIGATIONS_DB = Path(
+    os.environ.get(
+        "INVESTIGATIONS_DB",
+        Path(__file__).resolve().parents[1] / "data" / "investigations.db",
+    )
+)

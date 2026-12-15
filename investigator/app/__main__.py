@@ -3,10 +3,12 @@
     uv run --env-file ../.env python -m app investigate --alert alert.json
     ... --record ../evals/snapshots/x.json   save every answer as a snapshot
     ... --snapshot ../evals/snapshots/x.json  answer from a snapshot instead
+    uv run python -m app runs                 recent investigations and their cost
 
 The alert file is one alert as Alertmanager sends it (labels, annotations,
 startsAt), or a report from a person: {"report": "...", "startsAt": "..."}.
-Events are printed as they happen, then the report.
+Events are printed as they happen, then the report. Every investigation
+is kept in the store (app/store.py), with its events and costs.
 """
 
 import argparse
@@ -21,6 +23,7 @@ from app.live import LiveSource
 from app.model import Anthropic
 from app.redaction import Redactor
 from app.snapshot import Recorder, Snapshot
+from app.store import Store
 from app.tools import Investigation
 
 
@@ -39,7 +42,19 @@ def main() -> None:
         "--as-of", help="the moment to look from (default: now, or the snapshot's)"
     )
     run.add_argument("--steps", type=int, default=DEFAULT_LIMITS.steps)
+    commands.add_parser("runs", help="list recent investigations")
     arguments = parser.parse_args()
+    store = Store(config.INVESTIGATIONS_DB)
+    if arguments.command == "runs":
+        for found in store.investigations():
+            report = found.get("report") or {}
+            cause = report.get("root_cause", {})
+            print(
+                f"{found['id']}  {found['started'][:19]}  {found['status']:7}  {found.get('ended') or '':10}"
+                f"  {report.get('status', ''):12} {cause.get('owner', '')}/{cause.get('failure_mode', '')}"
+                f"  {found.get('steps') or 0:>2} steps  ${found.get('cost_usd') or 0:.4f}"
+            )
+        return
 
     trigger = json.loads(arguments.alert.read_text())
     anchor = datetime.fromisoformat(trigger["startsAt"])
@@ -54,7 +69,23 @@ def main() -> None:
     if arguments.record:
         source = Recorder(source)
 
+    model = Anthropic(
+        name=config.MODEL,
+        effort=config.EFFORT,
+        record_to=Path(config.RECORD_RESPONSES) if config.RECORD_RESPONSES else None,
+    )
+    investigation = store.start(
+        trigger,
+        anchor,
+        as_of,
+        model.provider,
+        model.name,
+        str(arguments.snapshot or "live"),
+    )
+    keep = store.recorder(investigation, model.name)
+
     def emit(kind: str, data: dict) -> None:
+        keep(kind, data)
         shown = {key: value for key, value in data.items() if key != "text"}
         if kind in ("agent.message", "agent.thinking"):
             shown = data["text"]
@@ -63,24 +94,27 @@ def main() -> None:
         print(f"[{kind}] {shown}", file=sys.stderr, flush=True)
 
     outcome = investigate(
-        Anthropic(
-            name=config.MODEL,
-            effort=config.EFFORT,
-            record_to=Path(config.RECORD_RESPONSES)
-            if config.RECORD_RESPONSES
-            else None,
-        ),
+        model,
         Investigation(source, anchor, as_of),
         trigger,
         Redactor(config.REDACTION_KEY.encode()),
         emit,
         Limits(steps=arguments.steps),
     )
+    store.finish(
+        investigation,
+        outcome.ended,
+        outcome.report.model_dump(),
+        outcome.steps,
+        outcome.seconds,
+    )
     if arguments.record:
         source.save(arguments.record, anchor, as_of, trigger)
     print(
         json.dumps(
             {
+                "id": investigation,
+                "cost_usd": store.investigation(investigation)["cost_usd"],
                 "ended": outcome.ended,
                 "steps": outcome.steps,
                 "usage": outcome.usage.__dict__,
