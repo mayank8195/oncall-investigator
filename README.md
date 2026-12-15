@@ -66,7 +66,7 @@ python3 -m faults.time_to_alert F01 F07                  # measure how long each
 python3 -m faults.leak_search                            # check nothing in the telemetry gives the answers away
 ```
 
-`make help` lists every command. The gateway listens on `http://127.0.0.1:8000`, with interactive documentation at `/docs`. Grafana is at `http://127.0.0.1:3000` (no login; dashboards under On-call Investigator), Prometheus at `http://127.0.0.1:9090` and Alertmanager at `http://127.0.0.1:9093`.
+`make help` lists every command. The gateway listens on `http://127.0.0.1:8000`, with interactive documentation at `/docs`. Grafana is at `http://127.0.0.1:3000` (no login; dashboards under On-call Investigator), Prometheus at `http://127.0.0.1:9090`, Loki's API at `http://127.0.0.1:3100` and Alertmanager at `http://127.0.0.1:9093`.
 
 To work on the code:
 

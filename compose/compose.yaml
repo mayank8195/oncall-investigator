@@ -298,6 +298,10 @@ services:
     volumes:
       - ../telemetry/loki.yaml:/etc/loki/loki.yaml:ro
       - loki-data:/loki
+    ports:
+      # Loki's API, on this Mac only: for the investigator when it runs
+      # outside Compose (during development)
+      - "127.0.0.1:3100:3100"
     restart: unless-stopped
 
   tempo:
