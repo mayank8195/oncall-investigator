@@ -6,6 +6,29 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 15 Dec 2026: the investigator's log source on live data (Phase 4, piece 3)
+
+`make load RATE=10`. Normal log volume is small: in 10 minutes about 4 lines
+each from gateway and orders, and 29 to 99 from payments, which logs every
+charge (about 1.4 a second at this load).
+
+- **Levels.** Payments' errors arrive with the level name `SEVERE` (Java's
+  own logging, through Tomcat), Python's warnings as `WARNING`. A filter on
+  `detected_level=~"warn|error"` found none of payments' errors; filtering
+  on OpenTelemetry's `severity_number >= 13` finds them all.
+- **F08 medium** (rollout 53%), last 10 minutes, warn and worse: payments 35
+  lines, one pattern (`java.lang.ArithmeticException`, top frames
+  `BigDecimal.divide` and `InstalmentOffer.monthlyPaise`); orders 44 lines,
+  two patterns: "payments answered 500" (35) and, a few seconds before the
+  errors, "payments could not be reached" (9), payments restarting in the
+  fault's deploy. Change feed in the same window: the deploy (with its
+  setting, author and message), payments' exit with code 143, its start.
+- **Sampling.** Payments, info and worse, 10 minutes: 200 lines fetched of
+  348 (one 5-minute slice was over its 200-line cap); the exact total comes
+  from a count query.
+- **C1 with P1**: the payload reaches the log source as a gateway warning;
+  grouped, it is one pattern whose example line holds the whole payload.
+
 ## 14 Dec 2026: the investigator's metric catalog on live data (Phase 4, piece 2)
 
 `make load RATE=10`. All 30 catalog metrics run for every target against
