@@ -43,3 +43,8 @@ INVESTIGATIONS_DB = Path(
         Path(__file__).resolve().parents[1] / "data" / "investigations.db",
     )
 )
+
+# How many investigations may run at once, and the most to spend on model
+# calls in one day (UTC): past it, alerts start no investigation (app/api.py)
+PARALLEL_INVESTIGATIONS = int(os.environ.get("PARALLEL_INVESTIGATIONS", "2"))
+DAILY_BUDGET_USD = float(os.environ.get("DAILY_BUDGET_USD", "0.50"))

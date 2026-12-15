@@ -330,15 +330,38 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # Placeholder for the investigator: prints each alert Alertmanager sends.
-  # The investigator's API replaces it in Phase 4.
-  alert-sink:
-    image: python:3.12.15-slim-bookworm
-    command: ["python", "/app/sink.py"]
+  # The investigator: Alertmanager's webhook starts an investigation; its API
+  # streams each one as it happens. It reads the telemetry over this
+  # network and the change feed read-only, keeps its own SQLite file, and
+  # shares nothing with the system it investigates (PROJECT.md 3.3, D75)
+  investigator:
+    build:
+      context: ..
+      dockerfile: investigator/Dockerfile
+    env_file:
+      # ANTHROPIC_API_KEY, from the repository's .env (never in the image)
+      - path: ../.env
+        required: false
+    environment:
+      PROMETHEUS_URL: http://prometheus:9090
+      LOKI_URL: http://loki:3100
+      TEMPO_URL: http://tempo:3200
+      CHANGES_FILE: /changes/changes.jsonl
+      INVESTIGATIONS_DB: /data/investigations.db
+      # The secret behind redaction's stand-ins, made by `make up` (D76)
+      REDACTION_KEY: ${REDACTION_KEY:-}
+      DAILY_BUDGET_USD: ${DAILY_BUDGET_USD:-0.50}
     volumes:
-      - ../telemetry/alert-sink:/app:ro
-    # The image runs as root by default; this needs no rights at all
-    user: "65534:65534"
+      - ../changefeed/data:/changes:ro
+      - investigator-data:/data
+    ports:
+      # Its API and event stream, on this Mac only
+      - "127.0.0.1:8100:8100"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
 
   # The change feed's watcher: appends container starts, exits and
@@ -418,3 +441,4 @@ volumes:
   prometheus-data:
   loki-data:
   tempo-data:
+  investigator-data:

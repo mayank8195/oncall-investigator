@@ -5,8 +5,10 @@ description = "Investigates an alert with read-only tools and writes a root-caus
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=1.12.1",
+    "fastapi>=0.143.0",
     "httpx>=0.28.1",
     "pydantic>=2.13.5",
+    "uvicorn>=0.54.0",
 ]
 
 [dependency-groups]
