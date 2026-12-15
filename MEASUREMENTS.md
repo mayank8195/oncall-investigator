@@ -6,6 +6,27 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 15 Dec 2026: an alert starts an investigation by itself (Phase 4, piece 8)
+
+The investigator running as a Compose service, wired to Alertmanager.
+F05 medium (downstream timeout 29 ms), deployed at 18:18:29 UTC.
+`HighErrorRatio` (gateway) `startsAt` 18:20:18: Alertmanager's start is the
+firing time, a minute after the alert went pending. The webhook arrived 10 s
+later (`group_wait`); the investigation ran with nothing touched:
+
+- 6 steps, 16 tool calls, 32.4 s, $0.00595; 45 events on the stream.
+- Answer: `identified`, `gateway`, `bad_config`, confidence high: deploy
+  1.0.17 set `DOWNSTREAM_TIMEOUT_SECONDS` to 0.029; orders answers in about
+  80 ms, so the gateway gives up on healthy requests (504); orders and
+  payments show no errors.
+- It also cited the earlier try of the same fault (deploy 1.0.15, rolled
+  back): the previous-incident history again, helpful this time.
+- The first try started nothing: Alertmanager still posted to `alert-sink`
+  (a mounted config file edited; the container not restarted). Restarting
+  Alertmanager fixed it.
+
+Spend in Phase 4 so far: about $0.011.
+
 ## 15 Dec 2026: the first live investigation (Phase 4, piece 6)
 
 F07 medium (delay 2,425 ms), on at 17:49:20 UTC; `HighLatency` (payments)
