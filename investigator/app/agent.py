@@ -26,7 +26,7 @@ from app import prompts, tools
 from app.model import Model, ToolResult, Turn, Usage
 from app.redaction import Redactor
 from app.report import Report, RootCause
-from app.tools import Investigation
+from app.tools import TOOLS, Investigation, Tool
 
 # An event: its type and its payload (PROJECT.md Appendix D)
 Emit = Callable[[str, dict], None]
@@ -42,6 +42,18 @@ class Limits:
 
 
 DEFAULT_LIMITS = Limits()
+
+
+@dataclass(frozen=True)
+class Setup:
+    """What one version of the agent is told and may use. The benchmark
+    compares versions by changing one of these at a time (evals/agents.py)."""
+
+    system: str = prompts.SYSTEM
+    tools: tuple[Tool, ...] = tuple(TOOLS)
+
+
+DEFAULT_SETUP = Setup()
 
 
 @dataclass(frozen=True)
@@ -73,6 +85,7 @@ def investigate(
     redactor: Redactor,
     emit: Emit = lambda kind, data: None,
     limits: Limits = DEFAULT_LIMITS,
+    setup: Setup = DEFAULT_SETUP,
 ) -> Outcome:
     started = time.monotonic()
     first = redactor.redact(
@@ -99,7 +112,7 @@ def investigate(
 
     try:
         conversation = model.start(
-            prompts.SYSTEM, [tool.definition() for tool in tools.TOOLS], first
+            setup.system, [tool.definition() for tool in setup.tools], first
         )
         while True:
             turn = conversation.reply()
@@ -130,7 +143,9 @@ def investigate(
                         )
                     continue
                 ran = time.monotonic()
-                outcome = tools.run(investigation, call.name, call.arguments)
+                outcome = tools.run(
+                    investigation, call.name, call.arguments, setup.tools
+                )
                 text = _data(redactor.redact(outcome.text))
                 results.append(ToolResult(call.id, text, outcome.error))
                 emit(

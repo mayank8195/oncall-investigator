@@ -12,7 +12,7 @@ The definitions are the same for every model provider: name, description,
 JSON schema. Each provider's code turns them into its own format (D70).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -301,9 +301,15 @@ TOOLS = [
 BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
-def run(investigation: Investigation, name: str, arguments: dict) -> Outcome:
-    """Run one tool call. Every failure comes back as text marked as an error."""
-    tool = BY_NAME.get(name)
+def run(
+    investigation: Investigation,
+    name: str,
+    arguments: dict,
+    offered: Sequence[Tool] = TOOLS,
+) -> Outcome:
+    """Run one tool call. Every failure comes back as text marked as an error,
+    also a call to a tool this agent was not offered."""
+    tool = next((one for one in offered if one.name == name), None)
     if tool is None or tool.run is None:
         return Outcome(f"There is no tool called {name!r} to run.", error=True)
     try:
