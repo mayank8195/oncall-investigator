@@ -9,13 +9,13 @@ then answers from the file exactly as the live source would have:
   metric of the catalog;
 - logs: every line of the last hour. The live source's cap per slice is
   applied when answering, so a replay sees the same sample;
-- traces: the last half hour. A search returns the latest 50 matches, so
+- traces: the last 40 minutes. A search returns the latest 50 matches, so
   only requests that can be among them are kept, each with all its steps,
   and the requests named by log lines.
 
 Logs and traces reach less far back than the tools allow: in Phase 4's 57
-investigations no log search started more than 35 minutes before the alert
-and no trace search more than 30. A question past that is refused, saying how
+investigations no log search started more than 40 minutes before the alert
+and no trace search more than 35. A question past that is refused, saying how
 far back it can go.
 
 The answers are stored as the source gave them, before they are summarized
@@ -52,7 +52,7 @@ from app.source import (
 FORMAT = 2
 # How far back each kind reaches, in minutes before the alert. Metrics and
 # changes: as far as a tool may ask (app/tools.py)
-REACH = {"metrics": 180, "changes": 180, "logs": 60, "traces": 30}
+REACH = {"metrics": 180, "changes": 180, "logs": 60, "traces": 40}
 SERVICES = ("gateway", "orders", "payments")
 # Questions asked of a backend at once while capturing
 PARALLEL = 8

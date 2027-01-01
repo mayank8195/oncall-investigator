@@ -171,7 +171,7 @@ def questions():
                 "service": rng.choice(SERVICES),
                 "min_seconds": rng.choice([0, 0.05, 0.3, 1, 1.5]),
                 "errors_only": rng.random() < 0.4,
-                **window(30),
+                **window(40),
             },
         )
         yield "list_changes", window(180)
