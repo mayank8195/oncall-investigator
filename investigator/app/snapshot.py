@@ -1,21 +1,41 @@
 """Snapshots: an incident's telemetry saved to a file, so an investigation can
 be run again later without the live system (PROJECT.md 7.1).
 
-This is the first version (Phase 4): `Recorder` wraps any source and writes
-down every question asked of it with its answer; `Snapshot` answers the same
-questions from the file, and refuses any other. Phase 5 widens what is
-captured, so a replay can answer questions the live run didn't ask.
+`capture()` saves everything the tools can ask for, not only what one
+investigation asked: another prompt or model asks other questions. `Snapshot`
+then answers from the file exactly as the live source would have:
+
+- metrics and changes: as far back as a tool can look (3 hours), every
+  metric of the catalog;
+- logs: every line of the last hour. The live source's cap per slice is
+  applied when answering, so a replay sees the same sample;
+- traces: the last half hour. A search returns the latest 50 matches, so
+  only requests that can be among them are kept, each with all its steps,
+  and the requests named by log lines.
+
+Logs and traces reach less far back than the tools allow: in Phase 4's 57
+investigations no log search started more than 35 minutes before the alert
+and no trace search more than 30. A question past that is refused, saying how
+far back it can go.
 
 The answers are stored as the source gave them, before they are summarized
-and written out as text. A change to the summaries or the text can then be
-measured on old snapshots, which is what experiment E1 does.
+and written out as text, so a change to the summaries or the text can be
+measured on old snapshots.
 """
 
+import gzip
 import json
-from datetime import datetime
+from bisect import bisect_left, insort
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from pathlib import Path
 
+from app.logs import group
+from app.metrics import CATALOG
 from app.source import (
+    LEVELS,
+    TRACES_FOUND,
     ChangeRecord,
     LogLine,
     Logs,
@@ -24,220 +44,244 @@ from app.source import (
     Span,
     TraceMatch,
     Window,
+    latest_matches,
+    sample,
 )
 
-FORMAT = 1
+FORMAT = 2
+# How far back each kind reaches, in minutes before the alert. Metrics and
+# changes: as far as a tool may ask (app/tools.py)
+REACH = {"metrics": 180, "changes": 180, "logs": 60, "traces": 30}
+SERVICES = ("gateway", "orders", "payments")
+# Questions asked of a backend at once while capturing
+PARALLEL = 8
 
 
-class Recorder:
-    def __init__(self, source):
-        self._source = source
-        self.calls: list[dict] = []
+def capture(source, trigger: dict, anchor: datetime, as_of: datetime) -> dict:
+    """Everything the tools could be told about this incident at `as_of`.
 
-    def metric(self, query: str, window: Window) -> list[Series]:
-        return self._ask(
-            "metric",
-            {"query": query, **_window(window)},
-            lambda: self._source.metric(query, window),
-            _series,
-        )
+    Any failure stops it: a snapshot with a hole would look like a system
+    with no data."""
 
-    def logs(self, service: str, window: Window, level: str, contains: str) -> Logs:
-        arguments = {
-            "service": service,
-            "level": level,
-            "contains": contains,
-            **_window(window),
+    def window(kind: str) -> Window:
+        return Window(anchor - timedelta(minutes=REACH[kind]), as_of)
+
+    queries = sorted(
+        {
+            metric.query(target)
+            for metric in CATALOG.values()
+            for target in metric.targets
         }
-        return self._ask(
-            "logs",
-            arguments,
-            lambda: self._source.logs(service, window, level, contains),
-            _logs,
+    )
+    with ThreadPoolExecutor(PARALLEL) as pool:
+        series = pool.map(
+            lambda query: source.metric(query, window("metrics")), queries
         )
-
-    def changes(self, window: Window) -> list[ChangeRecord]:
-        return self._ask(
-            "changes", _window(window), lambda: self._source.changes(window), _changes
-        )
-
-    def find_traces(
-        self, service: str, window: Window, min_seconds: float, errors_only: bool
-    ) -> list[TraceMatch]:
-        arguments = {
-            "service": service,
-            "min_seconds": min_seconds,
-            "errors_only": errors_only,
-            **_window(window),
+        metrics = {
+            query: [_series_to_json(one) for one in found]
+            for query, found in zip(queries, series, strict=True)
         }
-        return self._ask(
-            "find_traces",
-            arguments,
-            lambda: self._source.find_traces(service, window, min_seconds, errors_only),
-            _matches,
-        )
-
-    def trace(self, trace_id: str) -> list[Span]:
-        return self._ask(
-            "trace",
-            {"trace_id": trace_id},
-            lambda: self._source.trace(trace_id),
-            _spans,
-        )
-
-    def save(self, path: Path, anchor: datetime, as_of: datetime, alert: dict) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        snapshot = {
-            "format": FORMAT,
-            "anchor": anchor.isoformat(),
-            "as_of": as_of.isoformat(),
-            "alert": alert,
-            "calls": self.calls,
+        lines = {
+            service: source.every_line(service, window("logs")) for service in SERVICES
         }
-        path.write_text(json.dumps(snapshot, indent=1, sort_keys=True))
+        requests = {
+            service: [
+                match
+                for bucket in _minutes(
+                    source.every_request(service, window("traces")), anchor
+                )
+                for match in reachable(bucket)
+            ]
+            for service in SERVICES
+        }
+        wanted = {
+            match.trace_id for matches in requests.values() for match in matches
+        } | {trace_id for found in lines.values() for trace_id in _named(found, anchor)}
+        trace_ids = sorted(wanted)
+        traces = dict(zip(trace_ids, pool.map(source.trace, trace_ids), strict=True))
+    return {
+        "format": FORMAT,
+        "anchor": anchor.isoformat(),
+        "as_of": as_of.isoformat(),
+        "trigger": trigger,
+        "reach": REACH,
+        "metrics": metrics,
+        "changes": [_timed(one, "time") for one in source.changes(window("changes"))],
+        "logs": {
+            service: [_timed(line, "time") for line in found]
+            for service, found in lines.items()
+        },
+        "requests": {
+            service: [_timed(match, "start") for match in matches]
+            for service, matches in requests.items()
+        },
+        "traces": {
+            trace_id: [_timed(span, "start") for span in spans]
+            for trace_id, spans in traces.items()
+        },
+    }
 
-    def _ask(self, method, arguments, ask, codec):
-        # A failure is part of the incident too: a replay fails the same way
-        try:
-            answer = ask()
-        except SourceError as error:
-            self.calls.append(
-                {"method": method, "arguments": arguments, "error": str(error)}
-            )
-            raise
-        self.calls.append(
-            {"method": method, "arguments": arguments, "answer": codec.save(answer)}
-        )
-        return answer
+
+def save(snapshot: dict, path: Path) -> None:
+    """Written under another name first: a crash must not leave half a file
+    that looks like a snapshot."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    unfinished = path.with_name(path.name + ".part")
+    with gzip.open(unfinished, "wt", encoding="utf-8") as file:
+        json.dump(snapshot, file, separators=(",", ":"))
+    unfinished.rename(path)
 
 
 class Snapshot:
     def __init__(self, path: Path):
-        data = json.loads(path.read_text())
+        with gzip.open(path, "rt", encoding="utf-8") as file:
+            data = json.load(file)
         if data.get("format") != FORMAT:
             raise ValueError(
                 f"{path} is snapshot format {data.get('format')}, not {FORMAT}"
             )
         self.anchor = datetime.fromisoformat(data["anchor"])
         self.as_of = datetime.fromisoformat(data["as_of"])
-        self.alert = data["alert"]
-        self._calls = {
-            _key(call["method"], call["arguments"]): call for call in data["calls"]
+        self.trigger = data["trigger"]
+        self._reach = data["reach"]
+        self._metrics = data["metrics"]
+        self._changes = [_untimed(ChangeRecord, one, "time") for one in data["changes"]]
+        self._logs = {
+            service: [_untimed(LogLine, line, "time") for line in lines]
+            for service, lines in data["logs"].items()
         }
+        self._requests = {
+            service: [_untimed(TraceMatch, match, "start") for match in matches]
+            for service, matches in data["requests"].items()
+        }
+        self._traces = data["traces"]
 
     def metric(self, query: str, window: Window) -> list[Series]:
-        return self._answer("metric", {"query": query, **_window(window)}, _series)
+        self._check("metrics", window)
+        if query not in self._metrics:
+            # The catalog gained or changed a metric after the capture
+            raise SourceError("this metric was not kept for this time")
+        start, end = _ms(window.start), _ms(window.end)
+        found = []
+        for one in self._metrics[query]:
+            points = [
+                (_from_ms(time, window.start), value)
+                for time, value in one["points"]
+                if start <= time <= end
+            ]
+            # Prometheus leaves out a series with no points in the window
+            if points:
+                found.append(Series(one["labels"], points))
+        return found
 
     def logs(self, service: str, window: Window, level: str, contains: str) -> Logs:
-        return self._answer(
-            "logs",
-            {
-                "service": service,
-                "level": level,
-                "contains": contains,
-                **_window(window),
-            },
-            _logs,
-        )
+        self._check("logs", window)
+        severe = LEVELS[LEVELS.index(level) :]
+        lines = [
+            line
+            for line in self._logs[service]
+            if window.start <= line.time < window.end
+            and line.level in severe
+            and contains.lower() in line.message.lower()
+        ]
+        return Logs(sample(lines, window), len(lines))
 
     def changes(self, window: Window) -> list[ChangeRecord]:
-        return self._answer("changes", _window(window), _changes)
+        self._check("changes", window)
+        return [one for one in self._changes if window.start <= one.time <= window.end]
 
     def find_traces(
         self, service: str, window: Window, min_seconds: float, errors_only: bool
     ) -> list[TraceMatch]:
-        arguments = {
-            "service": service,
-            "min_seconds": min_seconds,
-            "errors_only": errors_only,
-            **_window(window),
-        }
-        return self._answer("find_traces", arguments, _matches)
+        self._check("traces", window)
+        shortest = round(min_seconds * 1000) / 1000
+        return latest_matches(
+            [
+                match
+                for match in self._requests[service]
+                if window.start <= match.start < window.end
+                and match.duration >= shortest
+                and (match.error or not errors_only)
+            ]
+        )
 
     def trace(self, trace_id: str) -> list[Span]:
-        return self._answer("trace", {"trace_id": trace_id}, _spans)
+        spans = self._traces.get(trace_id.zfill(32))
+        if spans is None:
+            raise SourceError("this request's trace was not kept")
+        return [_untimed(Span, span, "start") for span in spans]
 
-    def _answer(self, method, arguments, codec):
-        call = self._calls.get(_key(method, arguments))
-        if call is None:
+    def _check(self, kind: str, window: Window) -> None:
+        minutes = self._reach[kind]
+        if window.start < self.anchor - timedelta(minutes=minutes):
             raise SourceError(
-                f"this snapshot holds no answer to that question ({method})"
+                f"{kind} are kept only from {minutes} minutes before the alert; "
+                "ask for a later window"
             )
-        if "error" in call:
-            raise SourceError(call["error"])
-        return codec.load(call["answer"])
 
 
-def _key(method: str, arguments: dict) -> str:
-    return method + json.dumps(arguments, sort_keys=True)
+def reachable(matches: list[TraceMatch]) -> list[TraceMatch]:
+    """Of one minute's requests, those a search could return.
+
+    A search returns the latest TRACES_FOUND requests at least as slow as
+    asked (and failed, if asked), and its window ends on a whole minute or at
+    `as_of`. So a request can be returned only if fewer than that many later
+    ones in its minute are at least as slow: any lower limit lets in more."""
+    later: list[float] = []  # durations, sorted
+    later_failed: list[float] = []
+    kept = []
+    for match in sorted(
+        matches, key=lambda one: (one.start, one.trace_id), reverse=True
+    ):
+        slower = len(later) - bisect_left(later, match.duration)
+        slower_failed = len(later_failed) - bisect_left(later_failed, match.duration)
+        if slower < TRACES_FOUND or (match.error and slower_failed < TRACES_FOUND):
+            kept.append(match)
+        insort(later, match.duration)
+        if match.error:
+            insort(later_failed, match.duration)
+    return kept
 
 
-def _window(window: Window) -> dict:
-    return {"start": window.start.isoformat(), "end": window.end.isoformat()}
+def _named(lines: list[LogLine], anchor: datetime) -> set[str]:
+    """The traces a log search can point to: it shows each pattern's latest
+    line, and its window ends on a whole minute or at `as_of`."""
+    return {
+        pattern.example.trace_id
+        for bucket in _minutes(lines, anchor)
+        for pattern in group(bucket)
+        if pattern.example.trace_id
+    }
 
 
-class _Codec:
-    """Turns one kind of answer into JSON and back."""
-
-    def __init__(self, save, load):
-        self.save, self.load = save, load
-
-
-def _time(text: str) -> datetime:
-    return datetime.fromisoformat(text)
+def _minutes(items: list, anchor: datetime) -> list[list]:
+    """The items by whole minutes before and after the alert."""
+    buckets = defaultdict(list)
+    for item in items:
+        time = item.time if isinstance(item, LogLine) else item.start
+        buckets[(time - anchor) // timedelta(minutes=1)].append(item)
+    return [buckets[minute] for minute in sorted(buckets)]
 
 
-_series = _Codec(
-    lambda answer: [
-        {
-            "labels": one.labels,
-            "points": [[time.isoformat(), value] for time, value in one.points],
-        }
-        for one in answer
-    ],
-    lambda saved: [
-        Series(one["labels"], [(_time(time), value) for time, value in one["points"]])
-        for one in saved
-    ],
-)
+def _ms(time: datetime) -> int:
+    # Prometheus rounds times to the millisecond
+    return round(time.timestamp() * 1000)
 
 
-def _line_to_json(line: LogLine) -> dict:
-    return {**line.__dict__, "time": line.time.isoformat()}
+def _from_ms(time: int, like: datetime) -> datetime:
+    return datetime.fromtimestamp(time / 1000, like.tzinfo)
 
 
-_logs = _Codec(
-    lambda answer: {
-        "total": answer.total,
-        "lines": [_line_to_json(line) for line in answer.lines],
-    },
-    lambda saved: Logs(
-        [LogLine(**{**line, "time": _time(line["time"])}) for line in saved["lines"]],
-        saved["total"],
-    ),
-)
+def _series_to_json(series: Series) -> dict:
+    return {
+        "labels": series.labels,
+        "points": [[_ms(time), value] for time, value in series.points],
+    }
 
-_changes = _Codec(
-    lambda answer: [
-        {**record.__dict__, "time": record.time.isoformat()} for record in answer
-    ],
-    lambda saved: [
-        ChangeRecord(**{**record, "time": _time(record["time"])}) for record in saved
-    ],
-)
 
-_matches = _Codec(
-    lambda answer: [
-        {**match.__dict__, "start": match.start.isoformat()} for match in answer
-    ],
-    lambda saved: [
-        TraceMatch(**{**match, "start": _time(match["start"])}) for match in saved
-    ],
-)
+def _timed(record, field: str) -> dict:
+    return {**record.__dict__, field: getattr(record, field).isoformat()}
 
-_spans = _Codec(
-    lambda answer: [
-        {**span.__dict__, "start": span.start.isoformat()} for span in answer
-    ],
-    lambda saved: [Span(**{**span, "start": _time(span["start"])}) for span in saved],
-)
+
+def _untimed(kind: type, saved: dict, field: str):
+    return kind(**{**saved, field: datetime.fromisoformat(saved[field])})

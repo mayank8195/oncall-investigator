@@ -1,8 +1,10 @@
 """The investigator from the command line (PROJECT.md 4E).
 
     uv run --env-file ../.env python -m app investigate --alert alert.json
-    ... --record ../evals/snapshots/x.json   save every answer as a snapshot
-    ... --snapshot ../evals/snapshots/x.json  answer from a snapshot instead
+    uv run python -m app capture --alert alert.json --as-of TIME --out x.json.gz
+                                              save an incident's telemetry
+    uv run --env-file ../.env python -m app investigate --snapshot x.json.gz
+                                              investigate it from the file
     uv run python -m app runs                 recent investigations and their cost
 
 The alert file is one alert as Alertmanager sends it (labels, annotations,
@@ -14,7 +16,8 @@ is kept in the store (app/store.py), with its events and costs.
 import argparse
 import json
 import sys
-from datetime import UTC, datetime
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from app import config
@@ -22,28 +25,36 @@ from app.agent import DEFAULT_LIMITS, Limits, investigate
 from app.live import LiveSource
 from app.model import Anthropic
 from app.redaction import Redactor
-from app.snapshot import Recorder, Snapshot
+from app.snapshot import Snapshot, capture, save
 from app.store import Store
 from app.tools import Investigation
+
+# How long after a moment all its telemetry has arrived: metrics are pushed
+# and scraped every 15 s, and logs and traces are sent in batches
+ARRIVAL = timedelta(seconds=40)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m app")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("investigate", help="investigate one alert")
-    run.add_argument("--alert", type=Path, required=True)
+    run.add_argument("--alert", type=Path, help="default: the snapshot's")
     run.add_argument(
         "--snapshot", type=Path, help="answer from this snapshot, not the live system"
-    )
-    run.add_argument(
-        "--record", type=Path, help="save every answer to this snapshot file"
     )
     run.add_argument(
         "--as-of", help="the moment to look from (default: now, or the snapshot's)"
     )
     run.add_argument("--steps", type=int, default=DEFAULT_LIMITS.steps)
+    keep = commands.add_parser("capture", help="save an incident's telemetry")
+    keep.add_argument("--alert", type=Path, required=True)
+    keep.add_argument("--as-of", help="the moment to look from (default: now)")
+    keep.add_argument("--out", type=Path, required=True)
     commands.add_parser("runs", help="list recent investigations")
     arguments = parser.parse_args()
+    if arguments.command == "capture":
+        _capture(arguments)
+        return
     store = Store(config.INVESTIGATIONS_DB)
     if arguments.command == "runs":
         for found in store.investigations():
@@ -56,8 +67,8 @@ def main() -> None:
             )
         return
 
-    trigger = json.loads(arguments.alert.read_text())
-    anchor = datetime.fromisoformat(trigger["startsAt"])
+    if not (arguments.alert or arguments.snapshot):
+        parser.error("give an --alert, a --snapshot, or both")
     if arguments.snapshot:
         source = Snapshot(arguments.snapshot)
         as_of = source.as_of
@@ -66,8 +77,11 @@ def main() -> None:
         as_of = datetime.now(UTC)
     if arguments.as_of:
         as_of = datetime.fromisoformat(arguments.as_of)
-    if arguments.record:
-        source = Recorder(source)
+    if arguments.alert:
+        trigger = json.loads(arguments.alert.read_text())
+    else:
+        trigger = source.trigger
+    anchor = datetime.fromisoformat(trigger["startsAt"])
 
     model = Anthropic(
         name=config.MODEL,
@@ -108,8 +122,6 @@ def main() -> None:
         outcome.steps,
         outcome.seconds,
     )
-    if arguments.record:
-        source.save(arguments.record, anchor, as_of, trigger)
     print(
         json.dumps(
             {
@@ -122,6 +134,39 @@ def main() -> None:
                 "report": outcome.report.model_dump(),
             },
             indent=2,
+        )
+    )
+
+
+def _capture(arguments: argparse.Namespace) -> None:
+    trigger = json.loads(arguments.alert.read_text())
+    as_of = (
+        datetime.fromisoformat(arguments.as_of)
+        if arguments.as_of
+        else datetime.now(UTC)
+    )
+    time.sleep(max(0, (as_of + ARRIVAL - datetime.now(UTC)).total_seconds()))
+    started = time.monotonic()
+    snapshot = capture(
+        LiveSource(), trigger, datetime.fromisoformat(trigger["startsAt"]), as_of
+    )
+    save(snapshot, arguments.out)
+    print(
+        json.dumps(
+            {
+                "seconds": round(time.monotonic() - started, 1),
+                "bytes": arguments.out.stat().st_size,
+                "series": sum(len(found) for found in snapshot["metrics"].values()),
+                "lines": {
+                    service: len(lines) for service, lines in snapshot["logs"].items()
+                },
+                "requests": {
+                    service: len(found)
+                    for service, found in snapshot["requests"].items()
+                },
+                "traces": len(snapshot["traces"]),
+                "changes": len(snapshot["changes"]),
+            }
         )
     )
 

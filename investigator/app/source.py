@@ -1,10 +1,12 @@
 """What every telemetry source gives the tools, live or from a snapshot (PROJECT.md 3.3).
 
 The live source asks Prometheus, Loki, Tempo and the change feed; the snapshot
-source (Phase 5) reads the same answers from files. The tools only see this
-interface, so the same investigation runs against either.
+source reads the same answers from a file. The tools only see this interface,
+so the same investigation runs against either. What the two must do the same
+way, choosing which lines and requests fit in an answer, is here too.
 """
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -13,10 +15,18 @@ from typing import Protocol
 # scrapes, so a finer step would only repeat values
 STEP = timedelta(seconds=15)
 
-# A trace search returns at most this many requests. Tempo can't sort: it
-# stops after this many, in no useful order, and they are sorted slowest
-# first afterwards
+# A trace search returns at most this many requests: the latest that match
 TRACES_FOUND = 50
+
+# Log levels, least severe first
+LEVELS = ("debug", "info", "warn", "error", "fatal")
+
+# Logs are fetched in slices, each capped, so the lines spread over the whole
+# window and no answer comes near Loki's 4 MB message limit, past which a
+# query hangs instead of failing (D73). 200 lines with Java stack traces are
+# about 0.5 MB
+LOG_SLICE = timedelta(minutes=5)
+LINES_PER_SLICE = 200
 
 
 class SourceError(Exception):
@@ -115,6 +125,25 @@ class Span:
     ]  # the few that help: route, status code, called host, SQL
 
 
+def latest_matches(matches: list[TraceMatch]) -> list[TraceMatch]:
+    """The latest TRACES_FOUND requests, slowest first."""
+    latest = sorted(
+        matches, key=lambda match: (match.start, match.trace_id), reverse=True
+    )[:TRACES_FOUND]
+    return sorted(latest, key=lambda match: (-match.duration, match.trace_id))
+
+
+def sample(lines: list[LogLine], window: Window) -> list[LogLine]:
+    """The lines the live source would fetch of all that match: the latest
+    LINES_PER_SLICE of each slice, slices counted from the window's start."""
+    slices: dict[int, list[LogLine]] = defaultdict(list)
+    for line in sorted(lines, key=lambda line: (line.time, line.message)):
+        slices[(line.time - window.start) // LOG_SLICE].append(line)
+    return [
+        line for number in sorted(slices) for line in slices[number][-LINES_PER_SLICE:]
+    ]
+
+
 class Source(Protocol):
     def metric(self, query: str, window: Window) -> list[Series]:
         """The query's series over the window, one point per STEP. Only queries
@@ -136,7 +165,8 @@ class Source(Protocol):
         self, service: str, window: Window, min_seconds: float, errors_only: bool
     ) -> list[TraceMatch]:
         """Requests the service handled in the window that took at least
-        `min_seconds` (and failed, if `errors_only`), slowest first."""
+        `min_seconds` (and failed, if `errors_only`): the latest TRACES_FOUND,
+        slowest first."""
         ...
 
     def trace(self, trace_id: str) -> list[Span]:

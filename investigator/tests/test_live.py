@@ -9,8 +9,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from app.live import LINES_PER_SLICE, LiveSource
-from app.source import SourceError, Window
+from app.live import LINES_PER_REQUEST, TRACES_PER_SLICE, LiveSource
+from app.source import LINES_PER_SLICE, TRACES_FOUND, SourceError, Window
 
 ALERT = datetime(2026, 12, 11, 9, 30, tzinfo=UTC)
 NOW = ALERT + timedelta(minutes=2)
@@ -213,6 +213,25 @@ def test_a_line_on_the_edge_of_two_slices_counts_once():
     assert len(logs.lines) == 1
 
 
+def test_every_line_splits_a_stretch_that_hits_the_limit():
+    asked = []
+
+    def handler(request):
+        start, end = int(request.url.params["start"]), int(request.url.params["end"])
+        asked.append((end - start) / 1e9)
+        # Two lines a second, and the limit obeyed
+        times = range(start, end, 500_000_000)[-LINES_PER_REQUEST:]
+        values = [[str(time), f"line {time}"] for time in times]
+        return httpx.Response(
+            200,
+            json={"data": {"result": [{"stream": PAYMENTS_ERROR, "values": values}]}},
+        )
+
+    lines = source(handler).every_line("payments", Window.around(ALERT, -5, 0))
+    assert len(lines) == 600
+    assert asked == [300, 150, 150]
+
+
 def test_a_loki_error_is_a_source_error():
     def handler(request):
         return httpx.Response(400, text="parse error : syntax error")
@@ -316,7 +335,7 @@ def tempo_search(*traces):
     return handler, asked
 
 
-def found(trace_id, duration_ms, status="unset"):
+def found(trace_id, duration_ms, status="unset", minutes=-0.5):
     return {
         "traceID": trace_id,
         "rootServiceName": "gateway",
@@ -326,7 +345,9 @@ def found(trace_id, duration_ms, status="unset"):
                 "spans": [
                     {
                         "name": "POST /charges",
-                        "startTimeUnixNano": str(int(ALERT.timestamp() * 1e9)),
+                        "startTimeUnixNano": str(
+                            int((ALERT.timestamp() + minutes * 60) * 1e9)
+                        ),
                         "durationNanos": str(duration_ms * 10**6),
                         "attributes": [
                             {"key": "status", "value": {"stringValue": status}}
@@ -360,6 +381,39 @@ def test_search_results_come_slowest_first_with_full_ids():
     # Tempo dropped the leading zero; the logs show all 32 characters
     assert matches[1].trace_id == "021f9f6848fb42a7bfacf78821e112a0"
     assert matches[0].root == "gateway: POST /orders/{order_id}/pay"
+
+
+def test_a_search_keeps_the_latest_and_stops_when_it_has_enough():
+    asked = []
+
+    def handler(request):
+        # Every second of the minute asked for, one request, longer the older
+        start, end = int(request.url.params["start"]), int(request.url.params["end"])
+        asked.append((start, end))
+        seconds = [int(ALERT.timestamp()) - at for at in range(start, end)]
+        return httpx.Response(
+            200,
+            json={
+                "traces": [
+                    found(f"{ago:032x}", ago, minutes=-ago / 60) for ago in seconds
+                ]
+            },
+        )
+
+    matches = source(handler).find_traces(
+        "payments", Window.around(ALERT, -10, 0), 0, False
+    )
+    # The last minute held more than enough: nothing older was asked for
+    assert asked == [(int(ALERT.timestamp()) - 60, int(ALERT.timestamp()))]
+    assert len(matches) == TRACES_FOUND
+    # The latest 50 started 1 to 50 s before the alert; slowest first
+    assert [round(m.duration * 1000) for m in matches] == list(range(50, 0, -1))
+
+
+def test_a_search_that_hit_tempo_s_limit_is_not_trusted():
+    handler, _ = tempo_search(*[found("a" * 32, 80)] * TRACES_PER_SLICE)
+    with pytest.raises(SourceError, match="too many requests"):
+        source(handler).find_traces("payments", Window.around(ALERT, -10, 0), 0, False)
 
 
 @pytest.mark.parametrize(
