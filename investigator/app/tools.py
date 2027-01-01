@@ -266,9 +266,10 @@ TOOLS = [
     ),
     Tool(
         "find_traces",
-        "Requests a service handled, slowest first, optionally only slow ones or failed "
-        "ones; then where the time went in the slowest few: each kind of step with its "
-        "own time, not counting the steps it waited on." + _TIMES,
+        "Requests a service handled, optionally only slow ones or failed ones: the "
+        f"latest {TRACES_FOUND} that match, slowest first; then where the time went in "
+        "the slowest few: each kind of step with its own time, not counting the steps "
+        "it waited on." + _TIMES,
         TracesInput,
         find_traces,
     ),

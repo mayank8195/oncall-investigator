@@ -192,7 +192,7 @@ def traces(
     if not matches:
         return head + "none matched."
     if len(matches) >= limit:
-        head += f"{len(matches)} found (the search stops at {limit}, so there may be more); slowest of those first:"
+        head += f"the latest {limit} that match (there may be more before them), slowest first:"
     else:
         head += f"{len(matches)} found, slowest first:"
     lines = [head]

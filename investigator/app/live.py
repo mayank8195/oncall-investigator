@@ -12,6 +12,8 @@ import httpx
 
 from app import config
 from app.source import (
+    LINES_PER_SLICE,
+    LOG_SLICE,
     STEP,
     TRACES_FOUND,
     ChangeRecord,
@@ -22,6 +24,7 @@ from app.source import (
     Span,
     TraceMatch,
     Window,
+    latest_matches,
 )
 
 # The services whose logs and traces the agent may read; the bank's are
@@ -37,14 +40,17 @@ CHANGE_SERVICES = ("gateway", "orders", "payments", "postgres", "redis")
 # same everywhere: 9-12 info, 13-16 warn, 17-20 error, 21-24 fatal
 SEVERITY = {"debug": 5, "info": 9, "warn": 13, "error": 17, "fatal": 21}
 
-# Logs are fetched in slices, each capped, so the lines spread over the whole
-# window and no answer comes near Loki's 4 MB message limit, past which a
-# query hangs instead of failing (D73). 200 lines with Java stack traces are
-# about 0.5 MB
-LOG_SLICE = timedelta(minutes=5)
-LINES_PER_SLICE = 200
+# When every line is wanted (a snapshot), how many one request may return
+LINES_PER_REQUEST = 500
 # Of a stack trace, the exception and the first frames: where it was thrown
 STACK_FRAMES = 6
+
+# Traces are searched a minute at a time, with a limit no minute reaches.
+# At its limit, Tempo returns whichever matches it met first: a few seconds
+# of the window, others each time it is asked. Its most_recent option often
+# missed the latest ones on windows of 15 minutes (measured 1 Jan 2027)
+TRACE_SLICE = timedelta(minutes=1)
+TRACES_PER_SLICE = 5000
 
 # The attributes of a step worth reading; the rest (client ports, thread
 # names, user agents) are the same on every request
@@ -119,34 +125,18 @@ class LiveSource:
         start = window.start
         while start < end:
             stop = min(start + LOG_SLICE, end)
-            answer = self._get(
-                "Loki",
-                f"{self._loki}/loki/api/v1/query_range",
-                {
-                    "query": query,
-                    "start": _nanoseconds(start),
-                    "end": _nanoseconds(stop),
-                    "limit": LINES_PER_SLICE,
-                },
-            )
-            for stream in answer["data"]["result"]:
-                lines += [
-                    _log_line(stream["stream"], time, line)
-                    for time, line in stream["values"]
-                ]
+            lines += self._lines(query, start, stop, LINES_PER_SLICE)
             start = stop
         # A line exactly on the edge of two slices comes back from both
-        lines = list(
-            {(line.time, line.message, line.trace_id): line for line in lines}.values()
-        )
+        lines = _without_repeats(lines)
         # The exact count, which a sample can't give: Loki counts without
         # sending the lines
-        seconds = round((end - window.start).total_seconds())
+        milliseconds = round((end - window.start).total_seconds() * 1000)
         answer = self._get(
             "Loki",
             f"{self._loki}/loki/api/v1/query",
             {
-                "query": f"sum(count_over_time({query} [{seconds}s]))",
+                "query": f"sum(count_over_time({query} [{milliseconds}ms]))",
                 "time": _nanoseconds(end),
             },
         )
@@ -154,6 +144,47 @@ class LiveSource:
         total = int(float(counted[0]["value"][1])) if counted else 0
         lines.sort(key=lambda line: (line.time, line.message))
         return Logs(lines, max(total, len(lines)))
+
+    def every_line(self, service: str, window: Window) -> list[LogLine]:
+        """All of a service's lines at info or more severe, for a snapshot."""
+        query = _log_query(service, "info", "")
+
+        def read(start: datetime, stop: datetime) -> list[LogLine]:
+            lines = self._lines(query, start, stop, LINES_PER_REQUEST)
+            if len(lines) < LINES_PER_REQUEST:
+                return lines
+            # Cut off at the limit: read each half by itself
+            middle = start + (stop - start) / 2
+            return read(start, middle) + read(middle, stop)
+
+        lines, start = [], window.start
+        while start < window.end:
+            stop = min(start + LOG_SLICE, window.end)
+            lines += read(start, stop)
+            start = stop
+        return sorted(
+            _without_repeats(lines), key=lambda line: (line.time, line.message)
+        )
+
+    def _lines(
+        self, query: str, start: datetime, stop: datetime, limit: int
+    ) -> list[LogLine]:
+        """The latest `limit` lines of a stretch."""
+        answer = self._get(
+            "Loki",
+            f"{self._loki}/loki/api/v1/query_range",
+            {
+                "query": query,
+                "start": _nanoseconds(start),
+                "end": _nanoseconds(stop),
+                "limit": limit,
+            },
+        )
+        return [
+            _log_line(stream["stream"], time, line)
+            for stream in answer["data"]["result"]
+            for time, line in stream["values"]
+        ]
 
     def changes(self, window: Window) -> list[ChangeRecord]:
         try:
@@ -182,6 +213,33 @@ class LiveSource:
         end = self._end(window)
         if end is None:
             return []
+        # Back from the end, a minute at a time, until there are enough
+        matches: list[TraceMatch] = []
+        stop = end
+        while stop > window.start and len(matches) < TRACES_FOUND:
+            start = max(window.start, stop - TRACE_SLICE)
+            matches += self._requests(service, start, stop, min_seconds, errors_only)
+            stop = start
+        return latest_matches(matches)
+
+    def every_request(self, service: str, window: Window) -> list[TraceMatch]:
+        """All the requests a service handled, for a snapshot."""
+        matches, start = [], window.start
+        while start < window.end:
+            stop = min(start + TRACE_SLICE, window.end)
+            matches += self._requests(service, start, stop, 0, False)
+            start = stop
+        return matches
+
+    def _requests(
+        self,
+        service: str,
+        start: datetime,
+        stop: datetime,
+        min_seconds: float,
+        errors_only: bool,
+    ) -> list[TraceMatch]:
+        """Every matching request that started in this short stretch."""
         # kind=server: the requests the service handled, not its own calls out
         conditions = [f'resource.service.name="{service}"', "kind=server"]
         if min_seconds:
@@ -193,31 +251,23 @@ class LiveSource:
             f"{self._tempo}/api/search",
             {
                 "q": "{" + " && ".join(conditions) + "} | select(name, status)",
-                "start": math.floor(window.start.timestamp()),
-                "end": math.ceil(end.timestamp()),
-                "limit": TRACES_FOUND,
-                "spss": 1,
+                # Whole seconds only, so a little more is asked for and the
+                # rest left out below
+                "start": math.floor(start.timestamp()),
+                "end": math.ceil(stop.timestamp()),
+                "limit": TRACES_PER_SLICE,
+                "spss": 10,
             },
         )
-        matches = []
-        for found in answer.get("traces", []):
-            for span in found["spanSets"][0]["spans"]:
-                attributes = {
-                    item["key"]: _value(item["value"]) for item in span["attributes"]
-                }
-                matches.append(
-                    TraceMatch(
-                        # Tempo's search drops leading zeros; logs and the trace
-                        # API use all 32 characters, so the same ID looks the same
-                        trace_id=found["traceID"].zfill(32),
-                        start=_from_nanoseconds(span["startTimeUnixNano"]),
-                        root=f"{found.get('rootServiceName', '?')}: {found.get('rootTraceName', '?')}",
-                        span=span.get("name", ""),
-                        duration=int(span["durationNanos"]) / 1e9,
-                        error=attributes.get("status") == "error",
-                    )
-                )
-        return sorted(matches, key=lambda match: (-match.duration, match.trace_id))
+        traces = answer.get("traces", [])
+        if len(traces) >= TRACES_PER_SLICE:
+            raise SourceError("Tempo holds too many requests to search this minute")
+        matches = [
+            _trace_match(found, span)
+            for found in traces
+            for span in found["spanSets"][0]["spans"]
+        ]
+        return [match for match in matches if start <= match.start < stop]
 
     def trace(self, trace_id: str) -> list[Span]:
         # The ID comes from the model and goes into a URL: hex only
@@ -312,6 +362,26 @@ def _level(fields: dict) -> str:
         (name for name, lowest in SEVERITY.items() if number >= lowest),
         key=SEVERITY.get,
         default="trace",
+    )
+
+
+def _without_repeats(lines: list[LogLine]) -> list[LogLine]:
+    return list(
+        {(line.time, line.message, line.trace_id): line for line in lines}.values()
+    )
+
+
+def _trace_match(found: dict, span: dict) -> TraceMatch:
+    attributes = {item["key"]: _value(item["value"]) for item in span["attributes"]}
+    return TraceMatch(
+        # Tempo's search drops leading zeros; logs and the trace API use all
+        # 32 characters, so the same ID looks the same
+        trace_id=found["traceID"].zfill(32),
+        start=_from_nanoseconds(span["startTimeUnixNano"]),
+        root=f"{found.get('rootServiceName', '?')}: {found.get('rootTraceName', '?')}",
+        span=span.get("name", ""),
+        duration=int(span["durationNanos"]) / 1e9,
+        error=attributes.get("status") == "error",
     )
 
 
