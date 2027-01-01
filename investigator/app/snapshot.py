@@ -29,6 +29,7 @@ from bisect import bisect_left, insort
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 from app.logs import group
@@ -218,6 +219,18 @@ class Snapshot:
                 f"{kind} are kept only from {minutes} minutes before the alert; "
                 "ask for a later window"
             )
+
+
+def longest_gap(snapshot: dict, minutes: int = 30) -> float:
+    """The longest stretch without measurements in the last minutes before
+    `as_of`, in seconds: a hole means the machine stood still. Read from the
+    database server's CPU, which no fault restarts."""
+    end = _ms(datetime.fromisoformat(snapshot["as_of"]))
+    start = end - minutes * 60_000
+    series = snapshot["metrics"][CATALOG["cpu_cores"].query("postgres")]
+    times = [time for one in series for time, _ in one["points"] if time >= start]
+    edges = [start, *times, end]
+    return max(b - a for a, b in pairwise(edges)) / 1000
 
 
 def reachable(matches: list[TraceMatch]) -> list[TraceMatch]:

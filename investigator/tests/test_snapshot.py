@@ -9,7 +9,14 @@ import pytest
 
 from app import tools
 from app.metrics import CATALOG
-from app.snapshot import SERVICES, Snapshot, capture, reachable, save
+from app.snapshot import (
+    SERVICES,
+    Snapshot,
+    capture,
+    longest_gap,
+    reachable,
+    save,
+)
 from app.source import (
     LEVELS,
     TRACES_FOUND,
@@ -214,6 +221,20 @@ def test_only_requests_a_search_could_return_are_kept():
     requests[4] = TraceMatch("b" * 32, start, "", "", 0.05, True)
     kept = {match.trace_id for match in reachable(requests)}
     assert {"a" * 32, "b" * 32} <= kept and len(kept) == TRACES_FOUND + 2
+
+
+def test_a_hole_in_the_telemetry_is_measured():
+    snapshot = capture(System(), TRIGGER, ALERT, AS_OF)
+    assert longest_gap(snapshot) <= 15
+    query = CATALOG["cpu_cores"].query("postgres")
+    for one in snapshot["metrics"][query]:
+        # Nothing between 10 and 5 minutes before the alert
+        one["points"] = [
+            point
+            for point in one["points"]
+            if not -600_000 <= point[0] - ALERT.timestamp() * 1000 <= -300_000
+        ]
+    assert longest_gap(snapshot) == 330
 
 
 def test_a_backend_that_fails_stops_the_capture():
