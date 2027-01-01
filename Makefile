@@ -5,7 +5,7 @@ COMPOSE := docker compose -f compose/compose.yaml
 PYTHON_SERVICES := gateway orders mock-bank
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java test-ui check-config reload changes faults
+.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java test-ui check-config reload changes faults capture
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -67,6 +67,11 @@ load: ## Send steady traffic (override with RATE=20 DURATION=10m)
 faults: ## List the faults, controls and signals; inject and reset with python3 -m faults (see --help)
 	python3 -m faults list
 
+# caffeinate keeps the Mac awake; with the lid closed it still sleeps
+SET ?= dev
+capture: ## Run a benchmark set's incidents and save a snapshot of each (SET=dev or test; hours)
+	caffeinate -ims python3 -m evals.capture $(SET)
+
 changes: ## Follow the change feed: deploys and container starts, exits, OOM kills
 	@mkdir -p changefeed/data && touch changefeed/data/changes.jsonl && tail -n 20 -f changefeed/data/changes.jsonl
 
@@ -79,13 +84,15 @@ lint: ## Check the Python code's style and formatting
 
 test: test-python test-java test-ui ## Run every test
 
-test-python: ## Run the Python tests, one service at a time, then the fault injector's and the investigator's
+test-python: ## Run the Python tests, one service at a time, then the fault injector's, the benchmark's and the investigator's
 	@for service in $(PYTHON_SERVICES); do \
 		echo "== $$service"; \
 		uv run --directory services/$$service pytest -q || exit 1; \
 	done
 	@echo "== faults"
 	uv run pytest -q faults
+	@echo "== evals"
+	uv run pytest -q evals
 	@echo "== investigator"
 	uv run --directory investigator pytest -q
 

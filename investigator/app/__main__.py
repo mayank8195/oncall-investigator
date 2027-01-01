@@ -25,7 +25,7 @@ from app.agent import DEFAULT_LIMITS, Limits, investigate
 from app.live import LiveSource
 from app.model import Anthropic
 from app.redaction import Redactor
-from app.snapshot import Snapshot, capture, save
+from app.snapshot import Snapshot, capture, longest_gap, save
 from app.store import Store
 from app.tools import Investigation
 
@@ -156,6 +156,7 @@ def _capture(arguments: argparse.Namespace) -> None:
             {
                 "seconds": round(time.monotonic() - started, 1),
                 "bytes": arguments.out.stat().st_size,
+                "longest_gap_seconds": longest_gap(snapshot),
                 "series": sum(len(found) for found in snapshot["metrics"].values()),
                 "lines": {
                     service: len(lines) for service, lines in snapshot["logs"].items()
