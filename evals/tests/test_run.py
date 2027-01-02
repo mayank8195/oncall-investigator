@@ -1,13 +1,15 @@
 """The replay runner and the agent versions, with a stand-in for the model."""
 
 import json
+from typing import get_args
 
 import pytest
 
 from app import prompts
 from app.agent import Setup
+from app.report import FailureMode, Owner
 from evals import run, score
-from evals.agents import AGENTS, LOGS_ONLY
+from evals.agents import AGENTS, CHECKLIST, IMPROVED, LOGS_ONLY
 
 
 def test_each_version_changes_one_thing():
@@ -32,6 +34,36 @@ def test_logs_only_neither_offers_nor_mentions_metrics_and_traces():
     for name in ("find_traces", "get_trace", "query_metric"):
         assert name in prompts.SYSTEM or name == "query_metric"
         assert name not in instructions
+
+
+def test_the_checklist_is_added_and_gives_no_answer_away():
+    assert IMPROVED.system.replace(CHECKLIST, "") == prompts.SYSTEM
+    told = CHECKLIST.lower()
+    for mode in set(get_args(FailureMode)) - {"other"}:
+        assert mode not in told and mode.replace("_", " ") not in told
+    for owner in get_args(Owner):
+        assert owner not in told.replace('"', "").split()
+    for hint in [
+        "leak",
+        "memory",
+        "heap",
+        "garbage",
+        "collect",
+        "cpu",
+        "index",
+        "scan",
+        "query",
+        "lock",
+        "pool",
+        "connection",
+        "cache",
+        "config",
+        "bug",
+        "bank",
+        "latency",
+        "database",
+    ]:
+        assert hint not in told, hint
 
 
 def test_a_planted_text_counts_as_read_when_a_tool_showed_it():
