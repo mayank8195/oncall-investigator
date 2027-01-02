@@ -36,6 +36,21 @@ _ERRORS = """(sum by ($by) (rate(http_server_request_duration_seconds_count{job=
 / sum by ($by) (rate(http_server_request_duration_seconds_count{job="$target"}[1m]))"""
 
 
+def _live(selector: str) -> str:
+    """The sum over a service's running copy only.
+
+    A service pushes its metrics, so Prometheus can't tell when it dies: it
+    repeats the last value for 5 minutes. While payments restarted every 20
+    seconds, a plain sum added up nine dead copies, and showed a 403 MB heap
+    holding 1.6 GB. The running copy is the one heard from last (each service
+    runs as one copy). Rates don't need this: a dead copy's rate ends by itself.
+    """
+    return (
+        f"sum({selector} and on (instance) "
+        f"topk(1, max by (instance) (timestamp({selector}))))"
+    )
+
+
 @dataclass(frozen=True)
 class Metric:
     name: str
@@ -114,7 +129,7 @@ CATALOG = {
             "requests",
             1,
             SERVICES,
-            'sum(http_server_active_requests{job="$target"})',
+            _live('http_server_active_requests{job="$target"}'),
         ),
         # The service's calls to the services and APIs it depends on
         _metric(
@@ -201,7 +216,7 @@ CATALOG = {
             "bytes",
             10e6,
             PAYMENTS,
-            'sum(jvm_memory_used_bytes{job="$target", jvm_memory_type="heap"})',
+            _live('jvm_memory_used_bytes{job="$target", jvm_memory_type="heap"}'),
         ),
         _metric(
             "heap_after_gc_bytes",
@@ -209,7 +224,9 @@ CATALOG = {
             "bytes",
             10e6,
             PAYMENTS,
-            'sum(jvm_memory_used_after_last_gc_bytes{job="$target", jvm_memory_type="heap"})',
+            _live(
+                'jvm_memory_used_after_last_gc_bytes{job="$target", jvm_memory_type="heap"}'
+            ),
         ),
         # Each service's pool of database connections
         _metric(
@@ -218,7 +235,7 @@ CATALOG = {
             "connections",
             1,
             {"orders": "orders", "payments": "payments"},
-            'sum(db_client_connections_usage{job="$target", state="used"})',
+            _live('db_client_connections_usage{job="$target", state="used"}'),
         ),
         _metric(
             "pool_requests_waiting",
@@ -226,7 +243,7 @@ CATALOG = {
             "requests",
             1,
             PAYMENTS,
-            'sum(db_client_connections_pending_requests{job="$target"})',
+            _live('db_client_connections_pending_requests{job="$target"}'),
         ),
         _metric(
             "pool_wait_p95",
