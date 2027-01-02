@@ -5,7 +5,7 @@ COMPOSE := docker compose -f compose/compose.yaml
 PYTHON_SERVICES := gateway orders mock-bank
 
 .DEFAULT_GOAL := help
-.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java test-ui check-config reload changes faults capture
+.PHONY: help install up down clean ps logs seed load smoke lint test test-python test-java test-ui check-config reload changes faults capture evals
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "  make %-12s %s\n", $$1, $$2}'
@@ -72,6 +72,12 @@ SET ?= dev
 capture: ## Run a benchmark set's incidents and save a snapshot of each (SET=dev or test; hours)
 	caffeinate -ims python3 -m evals.capture $(SET)
 
+# Paid: about $$0.007 an incident with Haiku 5.5. A test-set run needs
+# FLAGS=--test-run, and there are six
+AGENT ?= e0
+evals: ## Run an agent version over a set's snapshots and score it (SET=dev AGENT=e0; costs money)
+	PYTHONPATH=investigator uv run --package investigator --env-file .env python -m evals.run $(SET) $(AGENT) $(FLAGS)
+
 changes: ## Follow the change feed: deploys and container starts, exits, OOM kills
 	@mkdir -p changefeed/data && touch changefeed/data/changes.jsonl && tail -n 20 -f changefeed/data/changes.jsonl
 
@@ -92,7 +98,7 @@ test-python: ## Run the Python tests, one service at a time, then the fault inje
 	@echo "== faults"
 	uv run pytest -q faults
 	@echo "== evals"
-	uv run pytest -q evals
+	PYTHONPATH=investigator uv run --package investigator pytest -q evals
 	@echo "== investigator"
 	uv run --directory investigator pytest -q
 
