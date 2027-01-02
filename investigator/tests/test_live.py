@@ -229,7 +229,14 @@ def test_every_line_splits_a_stretch_that_hits_the_limit():
 
     lines = source(handler).every_line("payments", Window.around(ALERT, -5, 0))
     assert len(lines) == 600
-    assert asked == [300, 150, 150]
+    # Halved until a stretch holds fewer lines than the limit
+    assert asked[:4] == [300, 150, 75, 37.5]
+    assert asked.count(37.5) == 8
+
+
+def test_a_full_request_of_stack_traces_stays_under_loki_s_limit():
+    # Loki loses an answer over 4 MiB; its longest lines here are about 9 KB
+    assert LINES_PER_REQUEST * 9_000 * 2 < 4 * 1024 * 1024
 
 
 def test_a_loki_error_is_a_source_error():

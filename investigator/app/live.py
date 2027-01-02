@@ -40,8 +40,10 @@ CHANGE_SERVICES = ("gateway", "orders", "payments", "postgres", "redis")
 # same everywhere: 9-12 info, 13-16 warn, 17-20 error, 21-24 fatal
 SEVERITY = {"debug": 5, "info": 9, "warn": 13, "error": 17, "fatal": 21}
 
-# When every line is wanted (a snapshot), how many one request may return
-LINES_PER_REQUEST = 500
+# When every line is wanted (a snapshot), how many one request may return. An
+# answer over 4 MB gets lost inside Loki and the request times out; a line with
+# a Java stack trace is about 9 KB, so 500 of them are already too many
+LINES_PER_REQUEST = 100
 # Of a stack trace, the exception and the first frames: where it was thrown
 STACK_FRAMES = 6
 
