@@ -12,6 +12,10 @@ For each incident of the plan (evals/plan.py):
      agent's tools could have been told at that moment (app/snapshot.py);
   4. write the label: the right answer, and how the capture went.
 
+The no-fault controls come first, after an hour without a fault. Right after
+one, "the shop was slow and has recovered" would be true, and the agent would
+be marked wrong for saying it.
+
 An incident is done when its label exists, so the run can be stopped (Ctrl-C)
 and started again. It never calls a model, and refuses to start while the
 investigator could: its daily budget must be 0.
@@ -48,6 +52,8 @@ RESET_TIMEOUT = 900
 CAPTURE_TIMEOUT = 600
 # The history an investigation can look back on before the first incident
 WARM_UP_MINUTES = 30
+# Without a fault before a no-fault control: as far back as the agent looks
+QUIET_MINUTES = 60
 # A hole in the telemetry this long means the Mac or Docker's VM stood still
 LONGEST_GAP_SECONDS = 60
 ATTEMPTS = 2
@@ -115,6 +121,28 @@ def warm_up() -> None:
             )
             told = True
         time.sleep(30)
+
+
+def quiet_since(records: list[dict]) -> float:
+    """When the last fault or spike ended, as a Unix time; 0 if there was none."""
+    harmless = {
+        record["incident"] for record in records if record.get("control") == "C1"
+    }
+    return max(
+        (
+            time_to_alert.parse_time(record["time"])
+            for record in records
+            if record["event"] == "end" and record["incident"] not in harmless
+        ),
+        default=0,
+    )
+
+
+def wait_for_quiet() -> None:
+    left = quiet_since(ground_truth.read()) + QUIET_MINUTES * 60 - time.time()
+    if left > 0:
+        log(f"No-fault controls next: {left / 60:.0f} more minutes without a fault.")
+        time.sleep(left)
 
 
 # One incident
@@ -286,6 +314,7 @@ def capture(name: str, limit: int | None) -> bool:
     (folder / "logs").mkdir(parents=True, exist_ok=True)
     incidents = plan(name)
     left = [one for one in incidents if not label_path(folder, one).exists()]
+    left.sort(key=lambda one: one.item != "C1")  # the rest stay in the plan's order
     log(f"{name}: {len(incidents)} incidents, {len(left)} to capture.")
     left = left[:limit]
     if not left:
@@ -303,6 +332,8 @@ def capture(name: str, limit: int | None) -> bool:
             )
             try:
                 ensure_traffic()
+                if incident.item == "C1":
+                    wait_for_quiet()
                 label = run(incident, folder)
             except (Failed, OSError, RuntimeError, ValueError) as error:
                 log(f"  failed: {error}")
