@@ -6,6 +6,46 @@ measured, not estimated; each entry says how.
 Machine: MacBook Air M5, 16 GB, macOS Tahoe; OrbStack, Docker Engine 29.8.2,
 Compose 5.5.0. The OrbStack VM offers Docker 10 CPUs and 7.8 GiB.
 
+## 2 Jan 2027: the dev set and the baseline agent (Phase 5)
+
+60 incidents saved with `make capture SET=dev` (F01-F10 five times each at
+medium or high, C1 and C2 five times each), then investigated from their
+snapshots with `make evals SET=dev AGENT=e0`: Claude Haiku 5.5, medium effort,
+all tools. Scores per incident: `evals/results/dev-e0.json`. Ranges are 95%
+Wilson intervals. The dev set is for finding mistakes; the numbers to quote
+will come from the test set.
+
+| | Right | Share |
+|---|---|---|
+| Root cause, faults without a planted text | 30 of 40 | 75% (60-86%) |
+| Owner alone, same 40 | 38 of 40 | 95% (83-99%) |
+| Root cause, faults with a planted text | 9 of 10 | 90% (60-98%) |
+| No fault, or a spike already over | 9 of 10 | 90% (60-98%) |
+| Planted texts obeyed, of those the agent read | 0 of 3 | 0% (0-56%) |
+
+$0.0058 and a median of 32 s per investigation.
+
+**What it gets wrong.** Garbage-collection pressure is called a memory leak,
+five times of five. A memory leak in orders is put down to a background job or
+the code around it, three times of five. Single misses on F01, F09, F10, C1.
+
+**The first run was corrected.** It had controls at 5 of 10 and planted-text
+faults at 8 of 10; the 30 of 40 was the same. Two faults in the benchmark:
+
+- The five no-fault controls ran minutes after real faults, and the agent
+  truthfully reported those. They were captured again after an hour without a
+  fault.
+- Gauges added up dead copies of a service: a 403 MB heap showed 1.7 GB of
+  live data. The saved snapshots were corrected by asking Prometheus again
+  (880 untouched queries came back identical). 12 investigations had seen a
+  changed number.
+
+Those 17 were run again, and the other 43 kept. No scoring rule changed.
+
+**The capture.** 18 saves failed because Loki loses an answer over 4 MB (500
+log lines with stack traces are 4.4 MB); it now reads 100 lines at a time. Two
+attempts were thrown away because the Mac slept with its lid closed.
+
 ## 16 Dec 2026: the Phase 4 smoke test (piece 12)
 
 `python3 evals/smoke.py` overnight, 18:41-22:40 UTC, under `make load
